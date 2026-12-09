@@ -42,12 +42,16 @@ kotlin {
 
 android {
     namespace = "dev.holocard.app"
-    compileSdk = 35
+    compileSdk = 36
+
+    sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")
+    sourceSets["main"].res.srcDirs("src/androidMain/res")
+    sourceSets["main"].jniLibs.srcDirs("src/androidMain/jniLibs")
 
     defaultConfig {
         applicationId = "dev.holocard.app"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
         ndk {
@@ -79,7 +83,7 @@ compose.desktop {
         mainClass = "dev.holocard.MainKt"
 
         nativeDistributions {
-            targetFormats(TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Msi)
+            targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage, TargetFormat.Msi)
             packageName = "HoloCardStudio"
             packageVersion = "1.0.0"
             description = "Pokemon SAR/UR 3D Holographic Card GIF Generator"
