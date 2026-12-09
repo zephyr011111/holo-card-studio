@@ -52,8 +52,8 @@ android {
         applicationId = "dev.holocard.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -85,7 +85,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage, TargetFormat.Msi)
             packageName = "HoloCardStudio"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "Pokemon SAR/UR 3D Holographic Card GIF Generator"
 
             linux {
