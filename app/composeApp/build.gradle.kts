@@ -42,7 +42,7 @@ kotlin {
 
 android {
     namespace = "dev.holocard.app"
-    compileSdk = 36
+    compileSdk = 37
 
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")
     sourceSets["main"].res.srcDirs("src/androidMain/res")
