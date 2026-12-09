@@ -11,7 +11,10 @@ import java.io.File
 import java.io.FilenameFilter
 import java.util.Locale
 import javax.imageio.ImageIO
+import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
+import javax.swing.filechooser.FileNameExtensionFilter
+import kotlin.concurrent.thread
 
 actual object PlatformBridge {
     private val supportedExts = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff")
@@ -88,6 +91,58 @@ actual object PlatformBridge {
     }
 
     actual fun pickImage(onPicked: (SelectedImage?) -> Unit) {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+        if (!os.contains("win") && !os.contains("mac")) {
+            thread(isDaemon = true) {
+                val (handledZenity, zenityFile) = runLinuxPicker(
+                    listOf(
+                        "zenity",
+                        "--file-selection",
+                        "--title=选择要制作全息闪卡的图片",
+                        "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff",
+                    ),
+                )
+                if (handledZenity) {
+                    val img = zenityFile?.let(::inspectFile)
+                    SwingUtilities.invokeLater { onPicked(img) }
+                    return@thread
+                }
+
+                val homeDir = System.getProperty("user.home") ?: "."
+                val (handledKdialog, kdialogFile) = runLinuxPicker(
+                    listOf(
+                        "kdialog",
+                        "--getopenfilename",
+                        homeDir,
+                        "*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff",
+                    ),
+                )
+                if (handledKdialog) {
+                    val img = kdialogFile?.let(::inspectFile)
+                    SwingUtilities.invokeLater { onPicked(img) }
+                    return@thread
+                }
+
+                SwingUtilities.invokeLater {
+                    val chooser = JFileChooser().apply {
+                        dialogTitle = "选择要制作全息闪卡的图片"
+                        fileFilter = FileNameExtensionFilter(
+                            "Image Files",
+                            "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff",
+                        )
+                    }
+                    val res = chooser.showOpenDialog(null)
+                    val picked = if (res == JFileChooser.APPROVE_OPTION) {
+                        chooser.selectedFile?.let(::inspectFile)
+                    } else {
+                        null
+                    }
+                    onPicked(picked)
+                }
+            }
+            return
+        }
+
         SwingUtilities.invokeLater {
             val dialog = FileDialog(null as Frame?, "选择要制作全息闪卡的图片", FileDialog.LOAD).apply {
                 filenameFilter = FilenameFilter { _, name ->
@@ -103,6 +158,22 @@ actual object PlatformBridge {
             } else {
                 onPicked(null)
             }
+        }
+    }
+
+    private fun runLinuxPicker(cmd: List<String>): Pair<Boolean, File?> {
+        return try {
+            val proc = ProcessBuilder(cmd).redirectErrorStream(false).start()
+            val out = proc.inputStream.bufferedReader().readText().trim()
+            val code = proc.waitFor()
+            if (code == 0 && out.isNotEmpty()) {
+                val chosen = File(out.lineSequence().first().trim())
+                true to (if (chosen.isFile) chosen else null)
+            } else {
+                true to null
+            }
+        } catch (_: Exception) {
+            false to null
         }
     }
 
