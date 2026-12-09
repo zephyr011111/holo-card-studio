@@ -104,7 +104,11 @@ actual object PlatformBridge {
 
     actual fun defaultOutputPath(source: SelectedImage): String {
         val act = activityRef?.get()
-        val baseDir = if (act != null) File(act.cacheDir, "holo_output") else File(source.path).parentFile
+        val baseDir: File = if (act != null) {
+            File(act.cacheDir, "holo_output")
+        } else {
+            File(source.path).parentFile ?: File(".")
+        }
         baseDir.mkdirs()
         val stem = source.displayName.substringBeforeLast('.').ifBlank { "card" }
         return File(baseDir, "${stem}_holo.gif").absolutePath
@@ -113,7 +117,7 @@ actual object PlatformBridge {
     actual fun defaultPreviewPath(outputPath: String): String {
         val f = File(outputPath)
         val stem = f.nameWithoutExtension
-        return File(f.parentFile, "${stem}_preview.png").absolutePath
+        return File(f.parentFile ?: File("."), "${stem}_preview.png").absolutePath
     }
 
     actual fun fileSizeBytes(path: String): Long = File(path).length()
