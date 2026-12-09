@@ -22,15 +22,20 @@ jobs:
       - name: Build release binary & shared library
         working-directory: rust-core
         run: cargo build --release
-      - name: Stage Linux artifacts
+      - name: Stage Linux CLI and native library
         run: |
-          mkdir -p dist-rust-linux
-          cp rust-core/target/release/holo-card dist-rust-linux/
-          cp rust-core/target/release/libholo_core.so dist-rust-linux/
+          APP_VERSION=$(grep -m1 '^version =' rust-core/Cargo.toml | cut -d'"' -f2)
+          mkdir -p dist-cli-linux dist-native-linux
+          tar -czf "dist-cli-linux/holo-card-studio-cli-${APP_VERSION}-linux-x64.tar.gz" -C rust-core/target/release holo-card
+          cp rust-core/target/release/libholo_core.so dist-native-linux/
       - uses: actions/upload-artifact@v4
         with:
-          name: rust-linux-x64
-          path: dist-rust-linux/*
+          name: cli-linux-x64
+          path: dist-cli-linux/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-x64
+          path: dist-native-linux/*
 
   rust-windows:
     name: Rust CLI & Library (Windows x64)
@@ -47,16 +52,23 @@ jobs:
       - name: Build release binary & DLL
         working-directory: rust-core
         run: cargo build --release
-      - name: Stage Windows artifacts
+      - name: Stage Windows CLI and native DLL
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist-rust-windows | Out-Null
-          Copy-Item rust-core/target/release/holo-card.exe dist-rust-windows/
-          Copy-Item rust-core/target/release/holo_core.dll dist-rust-windows/
+          $cargoText = Get-Content -Raw rust-core/Cargo.toml
+          $m = [regex]::Match($cargoText, '(?m)^version\s*=\s*"([^"]+)"')
+          $appVersion = $m.Groups[1].Value
+          New-Item -ItemType Directory -Force dist-cli-windows, dist-native-windows | Out-Null
+          Copy-Item rust-core/target/release/holo-card.exe "dist-cli-windows/holo-card-studio-cli-$appVersion-windows-x64.exe"
+          Copy-Item rust-core/target/release/holo_core.dll dist-native-windows/
       - uses: actions/upload-artifact@v4
         with:
-          name: rust-windows-x64
-          path: dist-rust-windows/*
+          name: cli-windows-x64
+          path: dist-cli-windows/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-x64
+          path: dist-native-windows/*
 
   android-apk:
     name: Android APK (Miuix + Rust JNI)
@@ -102,10 +114,16 @@ jobs:
             tail -n 80 /tmp/android_build.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage Android APK with unified filename
+        run: |
+          APP_VERSION=$(grep -m1 'versionName =' app/composeApp/build.gradle.kts | cut -d'"' -f2)
+          mkdir -p dist-android-apk
+          APK_SRC=$(find app/composeApp/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
+          cp "$APK_SRC" "dist-android-apk/holo-card-studio-${APP_VERSION}-android.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: app/composeApp/build/outputs/apk/release/*.apk
+          path: dist-android-apk/*.apk
 
   desktop-linux:
     name: Linux Desktop Miuix App (.deb + .rpm + portable)
@@ -115,10 +133,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: rust-linux-x64
+          name: native-linux-x64
           path: app/composeApp/src/desktopMain/resources/native/linux-x64
-      - name: Remove CLI binary from bundled JVM resources
-        run: rm -f app/composeApp/src/desktopMain/resources/native/linux-x64/holo-card
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -130,12 +146,16 @@ jobs:
           gradle-version: "8.14.3"
       - name: Package Linux .deb, .rpm, and distributable
         run: gradle -p app :composeApp:packageReleaseDeb :composeApp:packageReleaseRpm :composeApp:createReleaseDistributable
-      - name: Archive portable Linux bundle
+      - name: Archive Linux packages with unified filenames
         run: |
+          APP_VERSION=$(grep -m1 'packageVersion =' app/composeApp/build.gradle.kts | cut -d'"' -f2)
           mkdir -p dist-desktop-linux
-          find app/composeApp/build/compose/binaries \( -name "*.deb" -o -name "*.rpm" \) -exec cp {} dist-desktop-linux/ \;
+          DEB_SRC=$(find app/composeApp/build/compose/binaries -name "*.deb" | head -n 1)
+          RPM_SRC=$(find app/composeApp/build/compose/binaries -name "*.rpm" | head -n 1)
+          cp "$DEB_SRC" "dist-desktop-linux/holo-card-studio-${APP_VERSION}-linux-x64.deb"
+          cp "$RPM_SRC" "dist-desktop-linux/holo-card-studio-${APP_VERSION}-linux-x64.rpm"
           APP_DIR=$(find app/composeApp/build/compose/binaries -type d -name "HoloCardStudio" | head -n 1)
-          tar -czf dist-desktop-linux/HoloCardStudio-linux-x64.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
+          tar -czf "dist-desktop-linux/holo-card-studio-${APP_VERSION}-linux-x64.tar.gz" -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-x64
@@ -149,11 +169,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: rust-windows-x64
+          name: native-windows-x64
           path: app/composeApp/src/desktopMain/resources/native/windows-x64
-      - name: Remove CLI binary from bundled JVM resources
-        shell: pwsh
-        run: Remove-Item -Force app/composeApp/src/desktopMain/resources/native/windows-x64/holo-card.exe
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -163,11 +180,14 @@ jobs:
           gradle-version: "8.14.3"
       - name: Package Windows distributable
         run: gradle -p app :composeApp:createReleaseDistributable
-      - name: Archive portable Windows bundle
+      - name: Archive portable Windows bundle with unified filename
         shell: pwsh
         run: |
+          $gradleText = Get-Content -Raw app/composeApp/build.gradle.kts
+          $m = [regex]::Match($gradleText, 'packageVersion\s*=\s*"([^"]+)"')
+          $appVersion = $m.Groups[1].Value
           New-Item -ItemType Directory -Force dist-desktop-windows | Out-Null
-          Compress-Archive -Path app/composeApp/build/compose/binaries/main-release/app/HoloCardStudio -DestinationPath dist-desktop-windows/HoloCardStudio-windows-x64.zip
+          Compress-Archive -Path app/composeApp/build/compose/binaries/main-release/app/HoloCardStudio -DestinationPath "dist-desktop-windows/holo-card-studio-$appVersion-windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-x64
@@ -186,4 +206,9 @@ jobs:
           path: release-assets
       - uses: softprops/action-gh-release@v2
         with:
-          files: release-assets/**/*
+          files: |
+            release-assets/android-apk/*
+            release-assets/desktop-linux-x64/*
+            release-assets/desktop-windows-x64/*
+            release-assets/cli-linux-x64/*
+            release-assets/cli-windows-x64/*
