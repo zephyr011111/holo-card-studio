@@ -74,7 +74,7 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" >> "$GITHUB_ENV"
           echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
@@ -91,14 +91,25 @@ jobs:
         with:
           gradle-version: "8.14.3"
       - name: Assemble Android Release APK
-        run: gradle -p app :composeApp:assembleRelease
+        run: |
+          set -o pipefail
+          gradle -p app :composeApp:assembleRelease --console=plain 2>&1 | tee /tmp/android_build.log
+      - name: Summarize Android build failure
+        if: failure()
+        run: |
+          {
+            echo "### Android Gradle Build Log (Last 80 Lines)"
+            echo '```text'
+            tail -n 80 /tmp/android_build.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: app/composeApp/build/outputs/apk/release/*.apk
 
   desktop-linux:
-    name: Linux Desktop Miuix App (.deb + portable)
+    name: Linux Desktop Miuix App (.deb + .rpm + portable)
     runs-on: ubuntu-latest
     needs: rust-linux
     steps:
@@ -113,17 +124,17 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Install deb packaging tools
-        run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg-dev
+      - name: Install deb and rpm packaging tools
+        run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg-dev rpm
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
-      - name: Package Linux .deb and distributable
-        run: gradle -p app :composeApp:packageReleaseDeb :composeApp:createReleaseDistributable
+      - name: Package Linux .deb, .rpm, and distributable
+        run: gradle -p app :composeApp:packageReleaseDeb :composeApp:packageReleaseRpm :composeApp:createReleaseDistributable
       - name: Archive portable Linux bundle
         run: |
           mkdir -p dist-desktop-linux
-          find app/composeApp/build/compose/binaries -name "*.deb" -exec cp {} dist-desktop-linux/ \;
+          find app/composeApp/build/compose/binaries \( -name "*.deb" -o -name "*.rpm" \) -exec cp {} dist-desktop-linux/ \;
           APP_DIR=$(find app/composeApp/build/compose/binaries -type d -name "HoloCardStudio" | head -n 1)
           tar -czf dist-desktop-linux/HoloCardStudio-linux-x64.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
       - uses: actions/upload-artifact@v4
