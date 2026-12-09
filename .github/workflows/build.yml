@@ -1,0 +1,173 @@
+name: Build Cross-Platform HoloCard Studio
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  rust-linux:
+    name: Rust CLI & Library (Linux x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+      - name: Run Rust unit tests
+        working-directory: rust-core
+        run: cargo test --release
+      - name: Build release binary & shared library
+        working-directory: rust-core
+        run: cargo build --release
+      - name: Stage Linux artifacts
+        run: |
+          mkdir -p dist-rust-linux
+          cp rust-core/target/release/holo-card dist-rust-linux/
+          cp rust-core/target/release/libholo_core.so dist-rust-linux/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-linux-x64
+          path: dist-rust-linux/*
+
+  rust-windows:
+    name: Rust CLI & Library (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+      - name: Run Rust unit tests
+        working-directory: rust-core
+        run: cargo test --release
+      - name: Build release binary & DLL
+        working-directory: rust-core
+        run: cargo build --release
+      - name: Stage Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist-rust-windows | Out-Null
+          Copy-Item rust-core/target/release/holo-card.exe dist-rust-windows/
+          Copy-Item rust-core/target/release/holo_core.dll dist-rust-windows/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-windows-x64
+          path: dist-rust-windows/*
+
+  android-apk:
+    name: Android APK (Miuix + Rust JNI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android NDK 27
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+      - uses: taiki-e/install-action@cargo-ndk
+      - name: Build Rust Android .so libraries
+        working-directory: rust-core
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -o ../app/composeApp/src/androidMain/jniLibs build --release
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Assemble Android Release APK
+        run: gradle -p app :composeApp:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: app/composeApp/build/outputs/apk/release/*.apk
+
+  desktop-linux:
+    name: Linux Desktop Miuix App (.deb + portable)
+    runs-on: ubuntu-latest
+    needs: rust-linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-linux-x64
+          path: app/composeApp/src/desktopMain/resources/native/linux-x64
+      - name: Remove CLI binary from bundled JVM resources
+        run: rm -f app/composeApp/src/desktopMain/resources/native/linux-x64/holo-card
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install deb packaging tools
+        run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg-dev
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Package Linux .deb and distributable
+        run: gradle -p app :composeApp:packageDeb :composeApp:createReleaseDistributable
+      - name: Archive portable Linux bundle
+        run: |
+          mkdir -p dist-desktop-linux
+          cp app/composeApp/build/compose/binaries/main-release/deb/*.deb dist-desktop-linux/
+          tar -czf dist-desktop-linux/HoloCardStudio-linux-x64.tar.gz -C app/composeApp/build/compose/binaries/main-release/app HoloCardStudio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-x64
+          path: dist-desktop-linux/*
+
+  desktop-windows:
+    name: Windows Desktop Miuix App (portable ZIP)
+    runs-on: windows-latest
+    needs: rust-windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-windows-x64
+          path: app/composeApp/src/desktopMain/resources/native/windows-x64
+      - name: Remove CLI binary from bundled JVM resources
+        shell: pwsh
+        run: Remove-Item -Force app/composeApp/src/desktopMain/resources/native/windows-x64/holo-card.exe
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Package Windows distributable
+        run: gradle -p app :composeApp:createReleaseDistributable
+      - name: Archive portable Windows bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist-desktop-windows | Out-Null
+          Compress-Archive -Path app/composeApp/build/compose/binaries/main-release/app/HoloCardStudio -DestinationPath dist-desktop-windows/HoloCardStudio-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x64
+          path: dist-desktop-windows/*
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: [rust-linux, rust-windows, android-apk, desktop-linux, desktop-windows]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/**/*
