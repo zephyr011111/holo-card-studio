@@ -41,12 +41,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.holocard.model.BatchItemFailure
+import dev.holocard.model.BatchRenderSummary
+import dev.holocard.model.ExportedResult
+import dev.holocard.model.OutputDirectory
 import dev.holocard.model.RenderMode
 import dev.holocard.model.RenderState
 import dev.holocard.model.SelectedImage
 import dev.holocard.nativebridge.HoloNative
 import dev.holocard.platform.PlatformBridge
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -62,9 +68,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 import kotlin.math.roundToInt
+import kotlin.time.TimeSource
 
 @Composable
-fun App(externalDropImage: SelectedImage? = null) {
+fun App(
+    externalDropBatchId: Long = 0L,
+    externalDropImages: List<SelectedImage> = emptyList(),
+    isDraggingOver: Boolean = false,
+) {
     val systemDark = isSystemInDarkTheme()
     var darkMode by remember(systemDark) { mutableStateOf(systemDark) }
     val colors = if (darkMode) darkColorScheme() else lightColorScheme()
@@ -73,33 +84,90 @@ fun App(externalDropImage: SelectedImage? = null) {
         val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
         val scope = rememberCoroutineScope()
 
-        var selectedImage by remember { mutableStateOf<SelectedImage?>(null) }
+        var selectedImages by remember { mutableStateOf<List<SelectedImage>>(emptyList()) }
+        var activePreviewIndex by remember { mutableStateOf(0) }
         var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
         var contactSheetBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
+        var outputDirectory by remember { mutableStateOf<OutputDirectory?>(PlatformBridge.savedOutputDirectory()) }
         var renderMode by remember { mutableStateOf(RenderMode.AUTO) }
         var widthSlider by remember { mutableFloatStateOf(460f) }
         var exportPreviewSheet by remember { mutableStateOf(true) }
         var renderState by remember { mutableStateOf<RenderState>(RenderState.Idle) }
         var actionNotice by remember { mutableStateOf<String?>(null) }
 
-        fun applySelection(img: SelectedImage?) {
-            if (img == null) return
-            selectedImage = img
-            previewBitmap = PlatformBridge.loadPreviewBitmap(img.path, maxSide = 800)
-            contactSheetBitmap = null
-            renderState = RenderState.Idle
-            actionNotice = null
-        }
+        val targetWidthPx = ((widthSlider / 20f).roundToInt() * 20).coerceIn(240, 640)
+        val isRendering = renderState is RenderState.Rendering
+        val activeImage = selectedImages.getOrNull(activePreviewIndex)
 
-        LaunchedEffect(externalDropImage) {
-            if (externalDropImage != null) {
-                applySelection(externalDropImage)
+        LaunchedEffect(activeImage?.path) {
+            val path = activeImage?.path
+            previewBitmap = if (path != null) {
+                withContext(Dispatchers.IO) {
+                    PlatformBridge.loadPreviewBitmap(path, maxSide = 800)
+                }
+            } else {
+                null
             }
         }
 
-        val targetWidthPx = ((widthSlider / 20f).roundToInt() * 20).coerceIn(240, 640)
-        val isRendering = renderState is RenderState.Rendering
+        fun appendSelections(newImages: List<SelectedImage>) {
+            if (newImages.isEmpty()) return
+            val existingPaths = selectedImages.mapTo(HashSet()) { it.path }
+            val uniqueNew = ArrayList<SelectedImage>()
+            for (img in newImages) {
+                if (existingPaths.add(img.path)) {
+                    uniqueNew += img
+                }
+            }
+            if (uniqueNew.isNotEmpty()) {
+                val firstNewIndex = selectedImages.size
+                selectedImages = selectedImages + uniqueNew
+                activePreviewIndex = firstNewIndex
+            } else {
+                val firstExisting = selectedImages.indexOfFirst { it.path == newImages.first().path }
+                if (firstExisting >= 0) {
+                    activePreviewIndex = firstExisting
+                }
+            }
+            if (renderState is RenderState.Finished || renderState is RenderState.Error) {
+                renderState = RenderState.Idle
+                contactSheetBitmap = null
+                actionNotice = null
+            }
+        }
+
+        fun removeImageAt(index: Int) {
+            if (isRendering || index !in selectedImages.indices) return
+            val removed = selectedImages[index]
+            val updated = selectedImages.toMutableList().apply { removeAt(index) }
+            selectedImages = updated
+            activePreviewIndex = if (updated.isEmpty()) {
+                0
+            } else {
+                activePreviewIndex.coerceIn(0, updated.lastIndex)
+            }
+            scope.launch(Dispatchers.IO) {
+                PlatformBridge.cleanupTempFiles(listOf(removed.path))
+            }
+        }
+
+        fun clearQueue() {
+            if (isRendering || selectedImages.isEmpty()) return
+            val paths = selectedImages.map { it.path }
+            selectedImages = emptyList()
+            activePreviewIndex = 0
+            previewBitmap = null
+            scope.launch(Dispatchers.IO) {
+                PlatformBridge.cleanupTempFiles(paths)
+            }
+        }
+
+        LaunchedEffect(externalDropBatchId) {
+            if (externalDropBatchId != 0L && externalDropImages.isNotEmpty()) {
+                appendSelections(externalDropImages)
+            }
+        }
 
         Scaffold(
             topBar = {
@@ -122,7 +190,7 @@ fun App(externalDropImage: SelectedImage? = null) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // 1. Hero artwork card
+                // 1. Hero artwork & batch queue card
                 item {
                     Card(
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
@@ -167,9 +235,14 @@ fun App(externalDropImage: SelectedImage? = null) {
                                     )
                                 }
 
-                                if (selectedImage != null) {
+                                if (activeImage != null) {
+                                    val dimLabel = if (selectedImages.size > 1) {
+                                        "${activePreviewIndex + 1}/${selectedImages.size} · ${activeImage.width} × ${activeImage.height}"
+                                    } else {
+                                        "${activeImage.width} × ${activeImage.height}"
+                                    }
                                     Text(
-                                        text = "${selectedImage!!.width} × ${selectedImage!!.height}",
+                                        text = dimLabel,
                                         fontSize = 12.sp,
                                         color = MiuixTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Medium,
@@ -181,16 +254,26 @@ fun App(externalDropImage: SelectedImage? = null) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(240.dp)
+                                    .height(220.dp)
                                     .clip(boxShape)
-                                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                                    .background(
+                                        if (isDraggingOver) {
+                                            MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+                                        },
+                                    )
                                     .border(
-                                        width = 1.dp,
-                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                                        width = if (isDraggingOver) 2.dp else 1.dp,
+                                        color = if (isDraggingOver) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                                        },
                                         shape = boxShape,
                                     )
                                     .clickable(enabled = !isRendering) {
-                                        PlatformBridge.pickImage { picked -> applySelection(picked) }
+                                        PlatformBridge.pickImages { picked -> appendSelections(picked) }
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -198,7 +281,7 @@ fun App(externalDropImage: SelectedImage? = null) {
                                 if (bmp != null) {
                                     Image(
                                         bitmap = bmp,
-                                        contentDescription = selectedImage?.displayName,
+                                        contentDescription = activeImage?.displayName,
                                         modifier = Modifier.fillMaxSize().padding(8.dp),
                                         contentScale = ContentScale.Fit,
                                     )
@@ -210,9 +293,9 @@ fun App(externalDropImage: SelectedImage? = null) {
                                     ) {
                                         Text(
                                             text = if (PlatformBridge.supportsDragAndDrop) {
-                                                "点击选择图片，或直接把图片拖入窗口"
+                                                "点击选择多张图片，或拖入图片/文件夹"
                                             } else {
-                                                "点击选择相册或本地图片"
+                                                "点击选择相册或本地图片（支持多选）"
                                             },
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -225,6 +308,22 @@ fun App(externalDropImage: SelectedImage? = null) {
                                         )
                                     }
                                 }
+
+                                if (isDraggingOver) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(MiuixTheme.colorScheme.surface.copy(alpha = 0.78f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "松开即可添加到渲染队列",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MiuixTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
                             }
 
                             Row(
@@ -233,40 +332,148 @@ fun App(externalDropImage: SelectedImage? = null) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    val titleText = when {
+                                        selectedImages.isEmpty() -> "未选择图片"
+                                        selectedImages.size == 1 -> activeImage?.displayName ?: "已选 1 张"
+                                        else -> "已选 ${selectedImages.size} 张图片"
+                                    }
                                     Text(
-                                        text = selectedImage?.displayName ?: "未选择图片",
+                                        text = titleText,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (selectedImage != null) {
+                                    if (selectedImages.isNotEmpty()) {
+                                        val totalSize = selectedImages.sumOf { it.sizeBytes }
                                         Text(
-                                            text = "源文件 ${formatFileSize(selectedImage!!.sizeBytes)}",
+                                            text = if (selectedImages.size == 1) {
+                                                "源文件 ${formatFileSize(totalSize)}"
+                                            } else {
+                                                "总大小 ${formatFileSize(totalSize)}"
+                                            },
                                             fontSize = 12.sp,
                                             color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                                         )
                                     }
                                 }
 
-                                Button(
-                                    onClick = {
-                                        PlatformBridge.pickImage { picked -> applySelection(picked) }
-                                    },
-                                    enabled = !isRendering,
-                                    colors = ButtonDefaults.buttonColors(),
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (selectedImages.isNotEmpty()) {
+                                        Button(
+                                            onClick = { clearQueue() },
+                                            enabled = !isRendering,
+                                            colors = ButtonDefaults.buttonColors(),
+                                        ) {
+                                            Text(
+                                                text = "清空",
+                                                fontSize = 13.sp,
+                                            )
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            PlatformBridge.pickImages { picked -> appendSelections(picked) }
+                                        },
+                                        enabled = !isRendering,
+                                        colors = ButtonDefaults.buttonColors(),
+                                    ) {
+                                        Text(
+                                            text = if (selectedImages.isEmpty()) "选择图片" else "添加图片",
+                                            fontSize = 13.sp,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (selectedImages.isNotEmpty()) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(
-                                        text = if (selectedImage == null) "选择图片" else "更换图片",
-                                        fontSize = 13.sp,
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "待渲染队列 (${selectedImages.size})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                        )
+                                        Text(
+                                            text = "点击可切换预览",
+                                            fontSize = 11.sp,
+                                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.48f),
+                                        )
+                                    }
+
+                                    selectedImages.forEachIndexed { index, img ->
+                                        val isActive = index == activePreviewIndex
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (isActive) {
+                                                        MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                                    } else {
+                                                        MiuixTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+                                                    },
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (isActive) {
+                                                        MiuixTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                )
+                                                .clickable { activePreviewIndex = index }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = "${index + 1}. ${img.displayName}",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${img.width}×${img.height} · ${formatFileSize(img.sizeBytes)}",
+                                                    fontSize = 11.sp,
+                                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                                    .clickable(enabled = !isRendering) { removeImageAt(index) }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(
+                                                    text = "移除",
+                                                    fontSize = 11.sp,
+                                                    color = MiuixTheme.colorScheme.onSurface.copy(
+                                                        alpha = if (isRendering) 0.35f else 0.78f,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // 2. Render status / progress / outcome card
+                // 2. Render status / batch progress / outcome card
                 if (renderState !is RenderState.Idle) {
                     item {
                         Card(
@@ -277,25 +484,46 @@ fun App(externalDropImage: SelectedImage? = null) {
                             when (val st = renderState) {
                                 RenderState.Idle -> Unit
                                 is RenderState.Rendering -> {
-                                    val targetFrac = if (st.total > 0) st.done.toFloat() / st.total.toFloat() else 0f
+                                    val perItem = if (st.frameTotal > 0) {
+                                        (st.frameDone.toFloat() / st.frameTotal.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                    val targetFrac = if (st.totalItems > 0) {
+                                        ((st.currentIndex - 1).coerceAtLeast(0) + perItem) / st.totalItems.toFloat()
+                                    } else {
+                                        0f
+                                    }
                                     val animFrac by animateFloatAsState(targetValue = targetFrac)
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
-                                                text = "正在并行渲染 3D 全息帧…",
+                                                text = if (st.totalItems > 1) {
+                                                    "正在批量渲染 (${st.currentIndex} / ${st.totalItems})"
+                                                } else {
+                                                    "正在并行渲染 3D 全息帧…"
+                                                },
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                             )
                                             Text(
-                                                text = "${st.done} / ${st.total} 帧",
+                                                text = "${st.frameDone} / ${st.frameTotal} 帧",
                                                 fontSize = 13.sp,
                                                 color = MiuixTheme.colorScheme.primary,
                                                 fontWeight = FontWeight.Medium,
                                             )
                                         }
+                                        Text(
+                                            text = st.currentFileName,
+                                            fontSize = 12.sp,
+                                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -311,29 +539,41 @@ fun App(externalDropImage: SelectedImage? = null) {
                                                     .background(MiuixTheme.colorScheme.primary),
                                             )
                                         }
+                                        if (st.totalItems > 1) {
+                                            Text(
+                                                text = "已完成 ${st.completedCount} · 失败 ${st.failedCount}",
+                                                fontSize = 12.sp,
+                                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                            )
+                                        }
                                     }
                                 }
 
-                                is RenderState.Success -> {
+                                is RenderState.Finished -> {
+                                    val summary = st.summary
+                                    val okCount = summary.succeeded.size
+                                    val failCount = summary.failed.size
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Text(
-                                            text = "闪卡 GIF 生成完成",
+                                            text = when {
+                                                failCount == 0 && okCount == 1 -> "闪卡 GIF 生成完成"
+                                                failCount == 0 -> "批量闪卡 GIF 生成完成（共 $okCount 张）"
+                                                okCount == 0 -> "批量生成失败（共 $failCount 张）"
+                                                else -> "批量生成完成：成功 $okCount 张 · 失败 $failCount 张"
+                                            },
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MiuixTheme.colorScheme.primary,
+                                            color = if (okCount > 0) MiuixTheme.colorScheme.primary else Color(0xFFE53935),
                                         )
-                                        Text(
-                                            text = "大小 ${formatFileSize(st.outcome.fileSizeBytes)} · 耗时 ${formatSeconds(st.outcome.elapsedSeconds)}s",
-                                            fontSize = 13.sp,
-                                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                                        )
-                                        Text(
-                                            text = st.outcome.outputPath,
-                                            fontSize = 12.sp,
-                                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+
+                                        if (okCount > 0) {
+                                            val totalOutBytes = summary.succeeded.sumOf { it.fileSizeBytes }
+                                            Text(
+                                                text = "总大小 ${formatFileSize(totalOutBytes)} · 总耗时 ${formatSeconds(summary.totalElapsedSeconds)}s",
+                                                fontSize = 13.sp,
+                                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                            )
+                                        }
 
                                         val sheet = contactSheetBitmap
                                         if (sheet != null) {
@@ -348,40 +588,88 @@ fun App(externalDropImage: SelectedImage? = null) {
                                             )
                                         }
 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Button(
-                                                onClick = {
-                                                    actionNotice = PlatformBridge.saveOrOpenResult(st.outcome.outputPath)
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    color = MiuixTheme.colorScheme.primary,
-                                                ),
-                                            ) {
-                                                Text(
-                                                    text = if (PlatformBridge.supportsDragAndDrop) "打开所在目录" else "保存到相册",
-                                                    color = MiuixTheme.colorScheme.onPrimary,
-                                                    fontSize = 13.sp,
-                                                )
+                                        if (summary.succeeded.isNotEmpty()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                summary.succeeded.forEach { item ->
+                                                    Text(
+                                                        text = "✓ ${item.sourceName} → ${item.outputDisplayPath} (${formatFileSize(item.fileSizeBytes)})",
+                                                        fontSize = 12.sp,
+                                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
                                             }
-                                            Button(
-                                                onClick = {
-                                                    val ok = PlatformBridge.shareResult(st.outcome.outputPath)
-                                                    if (!ok) {
-                                                        actionNotice = "无法直接唤起分享或打开应用"
+                                        }
+
+                                        if (summary.failed.isNotEmpty()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                summary.failed.forEach { errItem ->
+                                                    Text(
+                                                        text = "✕ ${errItem.sourceName}: ${errItem.errorMessage}",
+                                                        fontSize = 12.sp,
+                                                        color = Color(0xFFE53935),
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (summary.succeeded.isNotEmpty()) {
+                                            val latest = summary.succeeded.last()
+                                            val shareTargets = summary.succeeded.map { it.shareTarget }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Button(
+                                                    onClick = {
+                                                        actionNotice = PlatformBridge.openOutputLocation(latest.openTarget)
+                                                    },
+                                                    modifier = Modifier.weight(1f),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        color = MiuixTheme.colorScheme.primary,
+                                                    ),
+                                                ) {
+                                                    Text(
+                                                        text = if (PlatformBridge.supportsDragAndDrop) "打开输出目录" else "查看最新 GIF",
+                                                        color = MiuixTheme.colorScheme.onPrimary,
+                                                        fontSize = 13.sp,
+                                                    )
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        val ok = if (PlatformBridge.supportsDragAndDrop) {
+                                                            PlatformBridge.shareResult(latest.shareTarget)
+                                                        } else {
+                                                            PlatformBridge.shareResults(shareTargets)
+                                                        }
+                                                        if (!ok) {
+                                                            actionNotice = "无法直接唤起分享或打开应用"
+                                                        }
+                                                    },
+                                                    modifier = Modifier.weight(1f),
+                                                    colors = ButtonDefaults.buttonColors(),
+                                                ) {
+                                                    val secondaryLabel = when {
+                                                        PlatformBridge.supportsDragAndDrop && okCount > 1 -> "播放最新 GIF"
+                                                        PlatformBridge.supportsDragAndDrop -> "播放 GIF"
+                                                        okCount > 1 -> "分享全部 GIF ($okCount)"
+                                                        else -> "分享 GIF"
                                                     }
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                                colors = ButtonDefaults.buttonColors(),
-                                            ) {
-                                                Text(
-                                                    text = if (PlatformBridge.supportsDragAndDrop) "播放 GIF" else "分享 GIF",
-                                                    fontSize = 13.sp,
-                                                )
+                                                    Text(
+                                                        text = secondaryLabel,
+                                                        fontSize = 13.sp,
+                                                    )
+                                                }
                                             }
+                                        }
+
+                                        if (PlatformBridge.cleansInputAfterRender && okCount > 0) {
+                                            Text(
+                                                text = "已自动写入目标目录并清理应用临时缓存",
+                                                fontSize = 12.sp,
+                                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                            )
                                         }
 
                                         if (actionNotice != null) {
@@ -414,10 +702,10 @@ fun App(externalDropImage: SelectedImage? = null) {
                     }
                 }
 
-                // 3. Parameters section
+                // 3. Parameters & output directory section
                 item {
                     SmallTitle(
-                        text = "渲染参数",
+                        text = "导出与渲染参数",
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
                     )
                 }
@@ -429,6 +717,58 @@ fun App(externalDropImage: SelectedImage? = null) {
                         cornerRadius = 18.dp,
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            // Output directory picker
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "输出目录",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            text = outputDirectory?.displayName
+                                                ?: "默认：${PlatformBridge.defaultOutputDescription}",
+                                            fontSize = 12.sp,
+                                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (outputDirectory != null) {
+                                            Button(
+                                                onClick = {
+                                                    PlatformBridge.clearSavedOutputDirectory()
+                                                    outputDirectory = null
+                                                },
+                                                enabled = !isRendering,
+                                                colors = ButtonDefaults.buttonColors(),
+                                            ) {
+                                                Text(text = "恢复默认", fontSize = 12.sp)
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                PlatformBridge.pickOutputDirectory { picked ->
+                                                    if (picked != null) {
+                                                        outputDirectory = picked
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isRendering,
+                                            colors = ButtonDefaults.buttonColors(),
+                                        ) {
+                                            Text(text = "选择目录", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+
                             // Partition mode selector
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
@@ -550,55 +890,177 @@ fun App(externalDropImage: SelectedImage? = null) {
                     }
                 }
 
-                // 4. Primary CTA button
+                // 4. Primary CTA button (P1 contrast fix)
                 item {
                     Spacer(modifier = Modifier.height(4.dp))
+                    val ctaEnabled = selectedImages.isNotEmpty() && !isRendering
                     Button(
                         onClick = {
-                            val src = selectedImage ?: return@Button
-                            val outPath = PlatformBridge.defaultOutputPath(src)
-                            val prevPath = if (exportPreviewSheet) {
-                                PlatformBridge.defaultPreviewPath(outPath)
-                            } else {
-                                null
+                            if (selectedImages.isEmpty()) return@Button
+                            val queue = selectedImages.toList()
+                            val targetDir = outputDirectory
+                            val stemCounts = HashMap<String, Int>()
+                            val itemsWithSuffix = queue.map { img ->
+                                val stem = img.displayName.substringBeforeLast('.').ifBlank { "card" }
+                                val count = (stemCounts[stem] ?: 0) + 1
+                                stemCounts[stem] = count
+                                val suffix = if (count == 1) "" else "_$count"
+                                img to suffix
                             }
-                            renderState = RenderState.Rendering(0, 48)
+
                             actionNotice = null
                             contactSheetBitmap = null
+                            renderState = RenderState.Rendering(
+                                currentIndex = 1,
+                                totalItems = itemsWithSuffix.size,
+                                currentFileName = itemsWithSuffix.first().first.displayName,
+                                frameDone = 0,
+                                frameTotal = 48,
+                                completedCount = 0,
+                                failedCount = 0,
+                            )
 
                             scope.launch {
-                                val res = HoloNative.renderGif(
-                                    inputPath = src.path,
-                                    outputPath = outPath,
-                                    targetWidth = targetWidthPx,
-                                    mode = renderMode,
-                                    previewPath = prevPath,
-                                    onProgress = { done, total ->
-                                        renderState = RenderState.Rendering(done, total)
-                                    },
-                                )
-                                res.onSuccess { outcome ->
-                                    if (outcome.previewPath != null) {
-                                        contactSheetBitmap = PlatformBridge.loadPreviewBitmap(
-                                            outcome.previewPath,
-                                            maxSide = 920,
-                                        )
+                                val batchMark = TimeSource.Monotonic.markNow()
+                                val succeeded = ArrayList<ExportedResult>()
+                                val failed = ArrayList<BatchItemFailure>()
+                                val succeededSourcePaths = HashSet<String>()
+
+                                for ((idx, pair) in itemsWithSuffix.withIndex()) {
+                                    val (img, suffix) = pair
+                                    renderState = RenderState.Rendering(
+                                        currentIndex = idx + 1,
+                                        totalItems = itemsWithSuffix.size,
+                                        currentFileName = img.displayName,
+                                        frameDone = 0,
+                                        frameTotal = 48,
+                                        completedCount = succeeded.size,
+                                        failedCount = failed.size,
+                                    )
+
+                                    val outPath = withContext(Dispatchers.IO) {
+                                        PlatformBridge.prepareOutputPath(img, targetDir, suffix)
                                     }
-                                    renderState = RenderState.Success(outcome)
-                                }.onFailure { err ->
-                                    renderState = RenderState.Error(err.message ?: "未知错误")
+                                    val prevPath = if (exportPreviewSheet) {
+                                        PlatformBridge.defaultPreviewPath(outPath)
+                                    } else {
+                                        null
+                                    }
+
+                                    val renderRes = HoloNative.renderGif(
+                                        inputPath = img.path,
+                                        outputPath = outPath,
+                                        targetWidth = targetWidthPx,
+                                        mode = renderMode,
+                                        previewPath = prevPath,
+                                        onProgress = { done, total ->
+                                            renderState = RenderState.Rendering(
+                                                currentIndex = idx + 1,
+                                                totalItems = itemsWithSuffix.size,
+                                                currentFileName = img.displayName,
+                                                frameDone = done,
+                                                frameTotal = total,
+                                                completedCount = succeeded.size,
+                                                failedCount = failed.size,
+                                            )
+                                        },
+                                    )
+
+                                    renderRes.onSuccess { outcome ->
+                                        if (outcome.previewPath != null) {
+                                            val loadedSheet = withContext(Dispatchers.IO) {
+                                                PlatformBridge.loadPreviewBitmap(outcome.previewPath, maxSide = 920)
+                                            }
+                                            if (loadedSheet != null) {
+                                                contactSheetBitmap = loadedSheet
+                                            }
+                                        }
+
+                                        val exportRes = withContext(Dispatchers.IO) {
+                                            PlatformBridge.finalizeExport(
+                                                source = img,
+                                                tempGifPath = outcome.outputPath,
+                                                tempPreviewPath = outcome.previewPath,
+                                                outputDir = targetDir,
+                                            )
+                                        }
+
+                                        exportRes.onSuccess { exported ->
+                                            succeeded += ExportedResult(
+                                                sourceName = img.displayName,
+                                                outputDisplayPath = exported.outputDisplayPath,
+                                                shareTarget = exported.shareTarget,
+                                                openTarget = exported.openTarget,
+                                                fileSizeBytes = exported.fileSizeBytes,
+                                                elapsedSeconds = outcome.elapsedSeconds,
+                                            )
+                                            succeededSourcePaths += img.path
+                                            withContext(Dispatchers.IO) {
+                                                PlatformBridge.cleanupTempFiles(
+                                                    listOfNotNull(outcome.outputPath, outcome.previewPath, img.path),
+                                                )
+                                            }
+                                        }.onFailure { exportErr ->
+                                            failed += BatchItemFailure(
+                                                sourceName = img.displayName,
+                                                errorMessage = exportErr.message ?: "导出失败",
+                                            )
+                                            withContext(Dispatchers.IO) {
+                                                PlatformBridge.cleanupTempFiles(
+                                                    listOfNotNull(outcome.outputPath, outcome.previewPath),
+                                                )
+                                            }
+                                        }
+                                    }.onFailure { err ->
+                                        failed += BatchItemFailure(
+                                            sourceName = img.displayName,
+                                            errorMessage = err.message ?: "渲染失败",
+                                        )
+                                        withContext(Dispatchers.IO) {
+                                            PlatformBridge.cleanupTempFiles(listOfNotNull(outPath, prevPath))
+                                        }
+                                    }
                                 }
+
+                                if (PlatformBridge.cleansInputAfterRender && succeededSourcePaths.isNotEmpty()) {
+                                    val remaining = selectedImages.filterNot { it.path in succeededSourcePaths }
+                                    selectedImages = remaining
+                                    activePreviewIndex = if (remaining.isEmpty()) {
+                                        0
+                                    } else {
+                                        activePreviewIndex.coerceIn(0, remaining.lastIndex)
+                                    }
+                                }
+
+                                val totalElapsed = batchMark.elapsedNow().inWholeMilliseconds / 1000.0
+                                renderState = RenderState.Finished(
+                                    BatchRenderSummary(
+                                        totalCount = itemsWithSuffix.size,
+                                        succeeded = succeeded,
+                                        failed = failed,
+                                        totalElapsedSeconds = totalElapsed,
+                                    ),
+                                )
                             }
                         },
-                        enabled = selectedImage != null && !isRendering,
+                        enabled = ctaEnabled,
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().height(50.dp),
                         colors = ButtonDefaults.buttonColors(
                             color = MiuixTheme.colorScheme.primary,
+                            disabledColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f),
                         ),
                     ) {
                         Text(
-                            text = if (isRendering) "正在生成全息闪卡…" else "生成 SAR / UR 全息闪卡 GIF",
-                            color = MiuixTheme.colorScheme.onPrimary,
+                            text = when {
+                                isRendering -> "正在生成全息闪卡…"
+                                selectedImages.size > 1 -> "批量生成 ${selectedImages.size} 张全息闪卡 GIF"
+                                else -> "生成 SAR / UR 全息闪卡 GIF"
+                            },
+                            color = if (ctaEnabled) {
+                                MiuixTheme.colorScheme.onPrimary
+                            } else {
+                                MiuixTheme.colorScheme.onSurface.copy(alpha = 0.50f)
+                            },
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                         )

@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="holo_cache" path="." />
     <files-path name="holo_files" path="." />
+    <external-files-path name="holo_ext_files" path="." />
 </paths>

@@ -2,6 +2,7 @@ package dev.holocard.platform
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import dev.holocard.model.OutputDirectory
 import dev.holocard.model.SelectedImage
 import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Desktop
@@ -10,6 +11,7 @@ import java.awt.Frame
 import java.io.File
 import java.io.FilenameFilter
 import java.util.Locale
+import java.util.prefs.Preferences
 import javax.imageio.ImageIO
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
@@ -18,6 +20,8 @@ import kotlin.concurrent.thread
 
 actual object PlatformBridge {
     private val supportedExts = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff")
+    private const val PREF_NODE = "dev/holocard/studio"
+    private const val PREF_OUTPUT_DIR = "output_dir"
 
     actual val platformName: String
         get() {
@@ -30,18 +34,21 @@ actual object PlatformBridge {
         }
 
     actual val supportsDragAndDrop: Boolean = true
+    actual val defaultOutputDescription: String = "各自原图所在目录"
+    actual val cleansInputAfterRender: Boolean = false
 
     @Volatile
     private var nativeLoaded: Boolean = false
 
     fun isSupportedFile(file: File): Boolean {
         val nameLower = file.name.lowercase(Locale.ROOT)
-        if (nameLower.endsWith("_holo.gif")) return false
+        if (nameLower.endsWith("_holo.gif") || nameLower.endsWith("_holo_preview.png")) return false
         val ext = file.extension.lowercase(Locale.ROOT)
         return ext in supportedExts
     }
 
     fun inspectFile(file: File): SelectedImage? {
+        if (!file.isFile) return null
         return runCatching {
             val bytes = file.readBytes()
             val decoded = runCatching { SkiaImage.makeFromEncoded(bytes) }.getOrNull()
@@ -90,85 +97,207 @@ actual object PlatformBridge {
         nativeLoaded = true
     }
 
-    actual fun pickImage(onPicked: (SelectedImage?) -> Unit) {
+    actual fun pickImages(onPicked: (List<SelectedImage>) -> Unit) {
         val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
         if (!os.contains("win") && !os.contains("mac")) {
             thread(isDaemon = true) {
-                val (handledZenity, zenityFile) = runLinuxPicker(
+                val (handledZenity, zenityFiles) = runLinuxMultiPicker(
                     listOf(
                         "zenity",
                         "--file-selection",
-                        "--title=选择要制作全息闪卡的图片",
+                        "--multiple",
+                        "--separator=\n",
+                        "--title=选择要制作全息闪卡的图片（可多选）",
                         "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff",
                     ),
                 )
                 if (handledZenity) {
-                    val img = zenityFile?.let(::inspectFile)
-                    SwingUtilities.invokeLater { onPicked(img) }
+                    val images = zenityFiles.filter(::isSupportedFile).mapNotNull(::inspectFile)
+                    SwingUtilities.invokeLater { onPicked(images) }
                     return@thread
                 }
 
                 val homeDir = System.getProperty("user.home") ?: "."
-                val (handledKdialog, kdialogFile) = runLinuxPicker(
+                val (handledKdialog, kdialogFiles) = runLinuxMultiPicker(
                     listOf(
                         "kdialog",
                         "--getopenfilename",
                         homeDir,
                         "*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff",
+                        "--multiple",
+                        "--separate-output",
                     ),
                 )
                 if (handledKdialog) {
-                    val img = kdialogFile?.let(::inspectFile)
-                    SwingUtilities.invokeLater { onPicked(img) }
+                    val images = kdialogFiles.filter(::isSupportedFile).mapNotNull(::inspectFile)
+                    SwingUtilities.invokeLater { onPicked(images) }
                     return@thread
                 }
 
                 SwingUtilities.invokeLater {
                     val chooser = JFileChooser().apply {
-                        dialogTitle = "选择要制作全息闪卡的图片"
+                        dialogTitle = "选择要制作全息闪卡的图片（可多选）"
+                        isMultiSelectionEnabled = true
                         fileFilter = FileNameExtensionFilter(
                             "Image Files",
                             "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff",
                         )
                     }
                     val res = chooser.showOpenDialog(null)
-                    val picked = if (res == JFileChooser.APPROVE_OPTION) {
-                        chooser.selectedFile?.let(::inspectFile)
+                    val files = if (res == JFileChooser.APPROVE_OPTION) {
+                        chooser.selectedFiles?.toList().orEmpty().ifEmpty {
+                            listOfNotNull(chooser.selectedFile)
+                        }
                     } else {
-                        null
+                        emptyList()
                     }
-                    onPicked(picked)
+                    thread(isDaemon = true) {
+                        val images = files.filter { it.isFile && isSupportedFile(it) }.mapNotNull(::inspectFile)
+                        SwingUtilities.invokeLater { onPicked(images) }
+                    }
                 }
             }
             return
         }
 
         SwingUtilities.invokeLater {
-            val dialog = FileDialog(null as Frame?, "选择要制作全息闪卡的图片", FileDialog.LOAD).apply {
+            val dialog = FileDialog(null as Frame?, "选择要制作全息闪卡的图片（可多选）", FileDialog.LOAD).apply {
+                isMultipleMode = true
                 filenameFilter = FilenameFilter { _, name ->
                     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     ext in supportedExts
                 }
                 isVisible = true
             }
-            val dir = dialog.directory
-            val file = dialog.file
-            if (dir != null && file != null) {
-                onPicked(inspectFile(File(dir, file)))
-            } else {
-                onPicked(null)
+            val files = dialog.files?.toList().orEmpty().ifEmpty {
+                val dir = dialog.directory
+                val file = dialog.file
+                if (dir != null && file != null) listOf(File(dir, file)) else emptyList()
+            }
+            thread(isDaemon = true) {
+                val images = files.filter { it.isFile && isSupportedFile(it) }.mapNotNull(::inspectFile)
+                SwingUtilities.invokeLater { onPicked(images) }
             }
         }
     }
 
-    private fun runLinuxPicker(cmd: List<String>): Pair<Boolean, File?> {
+    actual fun pickOutputDirectory(onPicked: (OutputDirectory?) -> Unit) {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
+        if (!os.contains("win") && !os.contains("mac")) {
+            thread(isDaemon = true) {
+                val (handledZenity, zenityDir) = runLinuxDirectoryPicker(
+                    listOf(
+                        "zenity",
+                        "--file-selection",
+                        "--directory",
+                        "--title=选择全息闪卡输出目录",
+                    ),
+                )
+                if (handledZenity) {
+                    val result = zenityDir?.let(::persistDirectory)
+                    SwingUtilities.invokeLater { onPicked(result) }
+                    return@thread
+                }
+
+                val homeDir = System.getProperty("user.home") ?: "."
+                val (handledKdialog, kdialogDir) = runLinuxDirectoryPicker(
+                    listOf(
+                        "kdialog",
+                        "--getexistingdirectory",
+                        homeDir,
+                    ),
+                )
+                if (handledKdialog) {
+                    val result = kdialogDir?.let(::persistDirectory)
+                    SwingUtilities.invokeLater { onPicked(result) }
+                    return@thread
+                }
+
+                SwingUtilities.invokeLater {
+                    val chosen = showSwingDirectoryChooser()
+                    onPicked(chosen?.let(::persistDirectory))
+                }
+            }
+            return
+        }
+
+        SwingUtilities.invokeLater {
+            val chosen = showSwingDirectoryChooser()
+            onPicked(chosen?.let(::persistDirectory))
+        }
+    }
+
+    private fun showSwingDirectoryChooser(): File? {
+        val initial = savedOutputDirectory()?.uriOrPath?.let(::File)?.takeIf { it.isDirectory }
+        val chooser = JFileChooser(initial).apply {
+            dialogTitle = "选择全息闪卡输出目录"
+            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+            isAcceptAllFileFilterUsed = false
+        }
+        val res = chooser.showOpenDialog(null)
+        return if (res == JFileChooser.APPROVE_OPTION) {
+            chooser.selectedFile?.takeIf { it.isDirectory }
+        } else {
+            null
+        }
+    }
+
+    private fun persistDirectory(dir: File): OutputDirectory? {
+        if (!dir.isDirectory) return null
+        val absPath = dir.absolutePath
+        runCatching {
+            Preferences.userRoot().node(PREF_NODE).put(PREF_OUTPUT_DIR, absPath)
+        }
+        return OutputDirectory(uriOrPath = absPath, displayName = absPath)
+    }
+
+    actual fun savedOutputDirectory(): OutputDirectory? {
+        val savedPath = runCatching {
+            Preferences.userRoot().node(PREF_NODE).get(PREF_OUTPUT_DIR, null)
+        }.getOrNull() ?: return null
+        val dir = File(savedPath)
+        if (!dir.isDirectory) {
+            clearSavedOutputDirectory()
+            return null
+        }
+        return OutputDirectory(uriOrPath = dir.absolutePath, displayName = dir.absolutePath)
+    }
+
+    actual fun clearSavedOutputDirectory() {
+        runCatching {
+            Preferences.userRoot().node(PREF_NODE).remove(PREF_OUTPUT_DIR)
+        }
+    }
+
+    private fun runLinuxMultiPicker(cmd: List<String>): Pair<Boolean, List<File>> {
+        return try {
+            val proc = ProcessBuilder(cmd).redirectErrorStream(false).start()
+            val out = proc.inputStream.bufferedReader().readText().trim()
+            val code = proc.waitFor()
+            if (code == 0 && out.isNotEmpty()) {
+                val files = out.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .map(::File)
+                    .filter { it.isFile }
+                    .toList()
+                true to files
+            } else {
+                true to emptyList()
+            }
+        } catch (_: Exception) {
+            false to emptyList()
+        }
+    }
+
+    private fun runLinuxDirectoryPicker(cmd: List<String>): Pair<Boolean, File?> {
         return try {
             val proc = ProcessBuilder(cmd).redirectErrorStream(false).start()
             val out = proc.inputStream.bufferedReader().readText().trim()
             val code = proc.waitFor()
             if (code == 0 && out.isNotEmpty()) {
                 val chosen = File(out.lineSequence().first().trim())
-                true to (if (chosen.isFile) chosen else null)
+                true to (if (chosen.isDirectory) chosen else null)
             } else {
                 true to null
             }
@@ -177,10 +306,16 @@ actual object PlatformBridge {
         }
     }
 
-    actual fun defaultOutputPath(source: SelectedImage): String {
+    actual fun prepareOutputPath(source: SelectedImage, outputDir: OutputDirectory?, suffix: String): String {
         val srcFile = File(source.path)
         val stem = srcFile.nameWithoutExtension.ifBlank { "card" }
-        return File(srcFile.parentFile ?: File("."), "${stem}_holo.gif").absolutePath
+        val customDir = outputDir?.uriOrPath?.takeIf { it.isNotBlank() }?.let(::File)
+        val targetDir = if (customDir != null) {
+            customDir.apply { mkdirs() }
+        } else {
+            srcFile.parentFile ?: File(".")
+        }
+        return File(targetDir, "${stem}${suffix}_holo.gif").absolutePath
     }
 
     actual fun defaultPreviewPath(outputPath: String): String {
@@ -197,17 +332,48 @@ actual object PlatformBridge {
         }.getOrNull()
     }
 
-    actual fun saveOrOpenResult(outputPath: String): String {
-        val target = File(outputPath).parentFile ?: return "无效路径"
-        return if (openPath(target)) {
-            "已打开输出目录: ${target.absolutePath}"
+    actual fun finalizeExport(
+        source: SelectedImage,
+        tempGifPath: String,
+        tempPreviewPath: String?,
+        outputDir: OutputDirectory?,
+    ): Result<FinalizedExport> {
+        val outFile = File(tempGifPath)
+        if (!outFile.exists()) {
+            return Result.failure(IllegalStateException("找不到生成的 GIF 文件: $tempGifPath"))
+        }
+        val parentDir = outFile.parentFile?.absolutePath ?: outFile.absolutePath
+        return Result.success(
+            FinalizedExport(
+                outputDisplayPath = outFile.absolutePath,
+                shareTarget = outFile.absolutePath,
+                openTarget = parentDir,
+                fileSizeBytes = outFile.length(),
+            ),
+        )
+    }
+
+    actual fun cleanupTempFiles(paths: List<String>) {
+        // Desktop outputs directly to the target directory; never delete user files.
+    }
+
+    actual fun openOutputLocation(target: String): String {
+        val file = File(target)
+        val dir = if (file.isDirectory) file else (file.parentFile ?: return "无效路径")
+        return if (openPath(dir)) {
+            "已打开输出目录: ${dir.absolutePath}"
         } else {
-            "输出路径: ${target.absolutePath}"
+            "输出路径: ${dir.absolutePath}"
         }
     }
 
-    actual fun shareResult(outputPath: String): Boolean {
-        return openPath(File(outputPath))
+    actual fun shareResult(target: String): Boolean {
+        return openPath(File(target))
+    }
+
+    actual fun shareResults(targets: List<String>): Boolean {
+        val latest = targets.lastOrNull() ?: return false
+        return shareResult(latest)
     }
 
     private fun openPath(file: File): Boolean {

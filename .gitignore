@@ -1,0 +1,20 @@
+# Rust
+rust-core/target/
+**/*.rs.bk
+
+# Gradle / Kotlin / Android
+app/.gradle/
+app/build/
+app/composeApp/build/
+app/local.properties
+.idea/
+*.iml
+
+# Native binaries injected during CI/local packaging
+app/composeApp/src/androidMain/jniLibs/
+app/composeApp/src/desktopMain/resources/native/
+dist-*/
+release-assets/
+
+# Local AI handoff notes
+HANDOFF.md

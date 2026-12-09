@@ -21,6 +21,11 @@ data class SelectedImage(
     val sizeBytes: Long,
 )
 
+data class OutputDirectory(
+    val uriOrPath: String,
+    val displayName: String,
+)
+
 data class RenderOutcome(
     val outputPath: String,
     val previewPath: String?,
@@ -28,9 +33,39 @@ data class RenderOutcome(
     val elapsedSeconds: Double,
 )
 
+data class ExportedResult(
+    val sourceName: String,
+    val outputDisplayPath: String,
+    val shareTarget: String,
+    val openTarget: String,
+    val fileSizeBytes: Long,
+    val elapsedSeconds: Double,
+)
+
+data class BatchItemFailure(
+    val sourceName: String,
+    val errorMessage: String,
+)
+
+data class BatchRenderSummary(
+    val totalCount: Int,
+    val succeeded: List<ExportedResult>,
+    val failed: List<BatchItemFailure>,
+    val totalElapsedSeconds: Double,
+)
+
 sealed interface RenderState {
     data object Idle : RenderState
-    data class Rendering(val done: Int, val total: Int) : RenderState
-    data class Success(val outcome: RenderOutcome) : RenderState
+    data class Rendering(
+        val currentIndex: Int,
+        val totalItems: Int,
+        val currentFileName: String,
+        val frameDone: Int,
+        val frameTotal: Int,
+        val completedCount: Int,
+        val failedCount: Int,
+    ) : RenderState
+
+    data class Finished(val summary: BatchRenderSummary) : RenderState
     data class Error(val message: String) : RenderState
 }

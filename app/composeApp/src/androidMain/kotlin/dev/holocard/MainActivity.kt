@@ -1,5 +1,6 @@
 package dev.holocard
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,10 +13,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            PlatformBridge.handlePickedUri(this, uri)
+        val imagePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
+            PlatformBridge.handlePickedUris(this, uris)
         }
-        PlatformBridge.attach(this, picker)
+        val dirPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+            PlatformBridge.handlePickedOutputTree(this, uri)
+        }
+        PlatformBridge.attach(this, imagePicker, dirPicker)
+        PlatformBridge.cleanupAllCache(this)
 
         setContent {
             App()
