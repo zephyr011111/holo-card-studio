@@ -142,6 +142,10 @@ jobs:
           mkdir -p dist-android-apk
           APK_SRC=$(find app/composeApp/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
           cp "$APK_SRC" "dist-android-apk/holo-card-studio-${APP_VERSION}-android.apk"
+      - name: Verify Android APK signature (V1 + V2 + V3)
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs dist-android-apk/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
