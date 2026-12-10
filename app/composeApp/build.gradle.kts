@@ -52,8 +52,8 @@ android {
         applicationId = "dev.holocard.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.1.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -65,10 +65,26 @@ android {
         }
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("ANDROID_KEYSTORE_FILE")
+        val ksPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        val kAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "holocard"
+        val kPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: ksPassword
+        if (!ksPath.isNullOrBlank() && !ksPassword.isNullOrBlank() && !kPassword.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPassword
+                keyAlias = kAlias
+                keyPassword = kPassword
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -85,7 +101,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage, TargetFormat.Msi)
             packageName = "HoloCardStudio"
-            packageVersion = "1.1.0"
+            packageVersion = "1.1.1"
             description = "Pokemon SAR/UR 3D Holographic Card GIF Generator"
 
             linux {
