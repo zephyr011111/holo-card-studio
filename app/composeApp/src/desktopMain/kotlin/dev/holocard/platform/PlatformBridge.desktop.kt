@@ -2,7 +2,12 @@ package dev.holocard.platform
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import dev.holocard.model.AppSettings
+import dev.holocard.model.HighlightEffect
+import dev.holocard.model.HoloPattern
+import dev.holocard.model.MetalTone
 import dev.holocard.model.OutputDirectory
+import dev.holocard.model.RenderMode
 import dev.holocard.model.SelectedImage
 import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Desktop
@@ -22,6 +27,13 @@ actual object PlatformBridge {
     private val supportedExts = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff")
     private const val PREF_NODE = "dev/holocard/studio"
     private const val PREF_OUTPUT_DIR = "output_dir"
+    private const val PREF_RENDER_MODE = "render_mode"
+    private const val PREF_TARGET_WIDTH = "target_width"
+    private const val PREF_EXPORT_PREVIEW_SHEET = "export_preview_sheet"
+    private const val PREF_DARK_MODE_OVERRIDE = "dark_mode_override"
+    private const val PREF_HOLO_PATTERN = "holo_pattern"
+    private const val PREF_METAL_TONE = "metal_tone"
+    private const val PREF_HIGHLIGHT_EFFECT = "highlight_effect"
 
     actual val platformName: String
         get() {
@@ -396,5 +408,47 @@ actual object PlatformBridge {
             }.getOrDefault(false)
         }
         return false
+    }
+
+    actual fun loadSettings(): AppSettings {
+        return runCatching {
+            val prefs = Preferences.userRoot().node(PREF_NODE)
+            val darkInt = prefs.getInt(PREF_DARK_MODE_OVERRIDE, -1)
+            val darkOverride = when (darkInt) {
+                0 -> false
+                1 -> true
+                else -> null
+            }
+            AppSettings(
+                renderMode = RenderMode.fromCode(prefs.getInt(PREF_RENDER_MODE, RenderMode.AUTO.code)),
+                targetWidthPx = prefs.getInt(PREF_TARGET_WIDTH, 460).coerceIn(240, 640),
+                exportPreviewSheet = prefs.getBoolean(PREF_EXPORT_PREVIEW_SHEET, true),
+                darkModeOverride = darkOverride,
+                holoPattern = HoloPattern.fromCode(prefs.getInt(PREF_HOLO_PATTERN, HoloPattern.AUTO.code)),
+                metalTone = MetalTone.fromCode(prefs.getInt(PREF_METAL_TONE, MetalTone.AUTO.code)),
+                highlightEffect = HighlightEffect.fromCode(
+                    prefs.getInt(PREF_HIGHLIGHT_EFFECT, HighlightEffect.AUTO.code),
+                ),
+            )
+        }.getOrDefault(AppSettings())
+    }
+
+    actual fun saveSettings(settings: AppSettings) {
+        runCatching {
+            val prefs = Preferences.userRoot().node(PREF_NODE)
+            val darkInt = when (settings.darkModeOverride) {
+                true -> 1
+                false -> 0
+                null -> -1
+            }
+            prefs.putInt(PREF_RENDER_MODE, settings.renderMode.code)
+            prefs.putInt(PREF_TARGET_WIDTH, settings.targetWidthPx.coerceIn(240, 640))
+            prefs.putBoolean(PREF_EXPORT_PREVIEW_SHEET, settings.exportPreviewSheet)
+            prefs.putInt(PREF_DARK_MODE_OVERRIDE, darkInt)
+            prefs.putInt(PREF_HOLO_PATTERN, settings.holoPattern.code)
+            prefs.putInt(PREF_METAL_TONE, settings.metalTone.code)
+            prefs.putInt(PREF_HIGHLIGHT_EFFECT, settings.highlightEffect.code)
+            prefs.flush()
+        }
     }
 }

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.holocard.model.AppSettings
 import dev.holocard.model.BatchItemFailure
 import dev.holocard.model.BatchRenderSummary
 import dev.holocard.model.ExportedResult
@@ -79,8 +80,10 @@ fun App(
     externalDropImages: List<SelectedImage> = emptyList(),
     isDraggingOver: Boolean = false,
 ) {
+    val initialSettings = remember { PlatformBridge.loadSettings() }
     val systemDark = isSystemInDarkTheme()
-    var darkMode by remember(systemDark) { mutableStateOf(systemDark) }
+    var darkModeOverride by remember { mutableStateOf(initialSettings.darkModeOverride) }
+    val darkMode = darkModeOverride ?: systemDark
     val colors = if (darkMode) darkColorScheme() else lightColorScheme()
 
     MiuixTheme(colors = colors) {
@@ -93,18 +96,37 @@ fun App(
         var contactSheetBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
         var outputDirectory by remember { mutableStateOf<OutputDirectory?>(PlatformBridge.savedOutputDirectory()) }
-        var renderMode by remember { mutableStateOf(RenderMode.AUTO) }
-        var holoPattern by remember { mutableStateOf(HoloPattern.AUTO) }
-        var metalTone by remember { mutableStateOf(MetalTone.AUTO) }
-        var highlightEffect by remember { mutableStateOf(HighlightEffect.AUTO) }
-        var widthSlider by remember { mutableFloatStateOf(460f) }
-        var exportPreviewSheet by remember { mutableStateOf(true) }
+        var renderMode by remember { mutableStateOf(initialSettings.renderMode) }
+        var holoPattern by remember { mutableStateOf(initialSettings.holoPattern) }
+        var metalTone by remember { mutableStateOf(initialSettings.metalTone) }
+        var highlightEffect by remember { mutableStateOf(initialSettings.highlightEffect) }
+        var widthSlider by remember { mutableFloatStateOf(initialSettings.targetWidthPx.coerceIn(240, 640).toFloat()) }
+        var exportPreviewSheet by remember { mutableStateOf(initialSettings.exportPreviewSheet) }
         var renderState by remember { mutableStateOf<RenderState>(RenderState.Idle) }
         var actionNotice by remember { mutableStateOf<String?>(null) }
 
         val targetWidthPx = ((widthSlider / 20f).roundToInt() * 20).coerceIn(240, 640)
         val isRendering = renderState is RenderState.Rendering
         val activeImage = selectedImages.getOrNull(activePreviewIndex)
+
+        var lastSavedSettings by remember { mutableStateOf(initialSettings) }
+        val currentSettings = AppSettings(
+            renderMode = renderMode,
+            targetWidthPx = targetWidthPx,
+            exportPreviewSheet = exportPreviewSheet,
+            darkModeOverride = darkModeOverride,
+            holoPattern = holoPattern,
+            metalTone = metalTone,
+            highlightEffect = highlightEffect,
+        )
+        LaunchedEffect(currentSettings) {
+            if (currentSettings != lastSavedSettings) {
+                lastSavedSettings = currentSettings
+                withContext(Dispatchers.IO) {
+                    PlatformBridge.saveSettings(currentSettings)
+                }
+            }
+        }
 
         LaunchedEffect(activeImage?.path) {
             val path = activeImage?.path
@@ -889,7 +911,7 @@ fun App(
                                 )
                                 Switch(
                                     checked = darkMode,
-                                    onCheckedChange = { darkMode = it },
+                                    onCheckedChange = { darkModeOverride = it },
                                 )
                             }
                         }

@@ -5,14 +5,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.holocard.model.SelectedImage
 import dev.holocard.platform.PlatformBridge
+import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Component
 import java.awt.Container
+import java.awt.RenderingHints
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
 import java.awt.dnd.DnDConstants
@@ -23,6 +27,8 @@ import java.awt.dnd.DropTargetDropEvent
 import java.awt.dnd.DropTargetEvent
 import java.awt.event.ContainerAdapter
 import java.awt.event.ContainerEvent
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.io.Reader
@@ -30,6 +36,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.util.Locale
+import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
 
@@ -42,12 +49,28 @@ fun main() = application {
     var droppedImages by remember { mutableStateOf<List<SelectedImage>>(emptyList()) }
     var isDraggingOver by remember { mutableStateOf(false) }
 
+    val iconBytes = remember { loadAppIconBytes() }
+    val windowIcon = remember(iconBytes) {
+        iconBytes?.let { bytes ->
+            runCatching {
+                BitmapPainter(SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap())
+            }.getOrNull()
+        }
+    }
+
     Window(
         onCloseRequest = ::exitApplication,
         title = "全息闪卡工坊 · HoloCard Studio",
         state = windowState,
+        icon = windowIcon,
     ) {
-        DisposableEffect(window) {
+        DisposableEffect(window, iconBytes) {
+            if (iconBytes != null) {
+                val awtIcons = buildMultiSizeAwtIcons(iconBytes)
+                if (awtIcons.isNotEmpty()) {
+                    window.iconImages = awtIcons
+                }
+            }
             val dropAdapter = object : DropTargetAdapter() {
                 override fun dragEnter(dtde: DropTargetDragEvent) {
                     if (hasSupportedFlavor(dtde.currentDataFlavors)) {
@@ -303,4 +326,28 @@ private fun expandSupportedFiles(rawFiles: List<File>): List<File> {
         }
     }
     return result
+}
+
+private fun loadAppIconBytes(): ByteArray? {
+    return runCatching {
+        PlatformBridge::class.java.getResourceAsStream("/icons/app_icon.png")?.use { it.readBytes() }
+    }.getOrNull()
+}
+
+private fun buildMultiSizeAwtIcons(iconBytes: ByteArray): List<BufferedImage> {
+    val base = runCatching { ImageIO.read(ByteArrayInputStream(iconBytes)) }.getOrNull() ?: return emptyList()
+    val sizes = listOf(16, 24, 32, 48, 64, 128, 256)
+    return sizes.map { size ->
+        val scaled = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+        val g2 = scaled.createGraphics()
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g2.drawImage(base, 0, 0, size, size, null)
+        } finally {
+            g2.dispose()
+        }
+        scaled
+    }
 }

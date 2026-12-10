@@ -11,6 +11,11 @@ enum class RenderMode(
     AUTO(0, "自动识别", "根据图片透明通道自动切换渲染分区"),
     TRANSPARENT(1, "透明底闪卡", "黑曜全息衬底 + 100% 保留角色细节"),
     OPAQUE(2, "全画幅插画", "按亮度与饱和度自动分离天幕与主体"),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): RenderMode = entries.firstOrNull { it.code == code } ?: AUTO
+    }
 }
 
 enum class HoloPattern(
@@ -22,6 +27,11 @@ enum class HoloPattern(
     RADIAL(1, "放射太阳纹", "64/128 线中心放射光束配合轮廓等高波纹，燃感十足"),
     SILK(2, "水波丝绸纹", "双频交织丝绸波纹，随倾斜角度呈现顺滑缎面折射"),
     COSMOS(3, "宇宙星斑 Cosmos", "高密度星云光斑与环形星芒，再现经典 Cosmos 闪卡质感"),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): HoloPattern = entries.firstOrNull { it.code == code } ?: AUTO
+    }
 }
 
 enum class MetalTone(
@@ -33,6 +43,11 @@ enum class MetalTone(
     GOLD(1, "鎏金色", "经典 24K 拉丝金卡边与暖金高光，奢华复古"),
     SILVER(2, "冰银色", "冷冽铂金银卡边与清透高光，契合冰水/科技题材"),
     VIOLET_GOLD(3, "幻彩紫金", "紫罗兰与香槟金随角度双色流转，层次丰富"),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): MetalTone = entries.firstOrNull { it.code == code } ?: AUTO
+    }
 }
 
 enum class HighlightEffect(
@@ -44,7 +59,22 @@ enum class HighlightEffect(
     PULSE(1, "脉冲星芒", "在主体最亮光源处触发呼吸脉冲光环与强化十字星芒"),
     STREAM(2, "流光溢彩", "双条波浪彩虹流光配合主体轮廓光迹掠过卡片"),
     PRISM(3, "极光双效", "兼顾轻量脉冲星芒与彩色流光，光效均衡饱满"),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): HighlightEffect = entries.firstOrNull { it.code == code } ?: AUTO
+    }
 }
+
+data class AppSettings(
+    val renderMode: RenderMode = RenderMode.AUTO,
+    val targetWidthPx: Int = 460,
+    val exportPreviewSheet: Boolean = true,
+    val darkModeOverride: Boolean? = null,
+    val holoPattern: HoloPattern = HoloPattern.AUTO,
+    val metalTone: MetalTone = MetalTone.AUTO,
+    val highlightEffect: HighlightEffect = HighlightEffect.AUTO,
+)
 
 data class SelectedImage(
     val path: String,

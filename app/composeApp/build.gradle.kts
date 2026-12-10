@@ -90,6 +90,11 @@ compose.desktop {
 
             linux {
                 packageName = "holo-card-studio"
+                iconFile.set(project.file("src/desktopMain/resources/icons/app_icon.png"))
+            }
+
+            windows {
+                iconFile.set(project.file("src/desktopMain/resources/icons/app_icon.ico"))
             }
         }
     }

@@ -1,6 +1,7 @@
 package dev.holocard.platform
 
 import androidx.compose.ui.graphics.ImageBitmap
+import dev.holocard.model.AppSettings
 import dev.holocard.model.OutputDirectory
 import dev.holocard.model.SelectedImage
 
@@ -22,6 +23,8 @@ expect object PlatformBridge {
     fun pickOutputDirectory(onPicked: (OutputDirectory?) -> Unit)
     fun savedOutputDirectory(): OutputDirectory?
     fun clearSavedOutputDirectory()
+    fun loadSettings(): AppSettings
+    fun saveSettings(settings: AppSettings)
     fun prepareOutputPath(source: SelectedImage, outputDir: OutputDirectory?, suffix: String = ""): String
     fun defaultPreviewPath(outputPath: String): String
     fun fileSizeBytes(path: String): Long
