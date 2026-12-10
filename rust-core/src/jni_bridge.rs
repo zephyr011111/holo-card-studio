@@ -9,7 +9,9 @@ use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jint, jstring};
 use jni::JNIEnv;
 
-use crate::shader::{render_holo_gif, RenderMode, RenderOptions};
+use crate::shader::{
+    render_holo_gif, HighlightEffect, HoloPattern, MetalTone, RenderMode, RenderOptions,
+};
 
 fn read_jstring(env: &mut JNIEnv, s: &JString) -> Result<String, String> {
     if s.is_null() {
@@ -36,6 +38,9 @@ pub extern "system" fn Java_dev_holocard_nativebridge_HoloNative_renderGifNative
     output_path: JString<'local>,
     target_width: jint,
     mode: jint,
+    holo_pattern: jint,
+    metal_tone: jint,
+    highlight_effect: jint,
     preview_path: JString<'local>,
     callback: JObject<'local>,
 ) -> jstring {
@@ -49,6 +54,9 @@ pub extern "system" fn Java_dev_holocard_nativebridge_HoloNative_renderGifNative
             output_path: PathBuf::from(out_str),
             target_width: (target_width.max(64)) as u32,
             mode: RenderMode::from_i32(mode),
+            holo_pattern: HoloPattern::from_i32(holo_pattern),
+            metal_tone: MetalTone::from_i32(metal_tone),
+            highlight_effect: HighlightEffect::from_i32(highlight_effect),
             preview_path: if prev_str.trim().is_empty() {
                 None
             } else {

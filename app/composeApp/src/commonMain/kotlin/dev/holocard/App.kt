@@ -44,6 +44,9 @@ import androidx.compose.ui.unit.sp
 import dev.holocard.model.BatchItemFailure
 import dev.holocard.model.BatchRenderSummary
 import dev.holocard.model.ExportedResult
+import dev.holocard.model.HighlightEffect
+import dev.holocard.model.HoloPattern
+import dev.holocard.model.MetalTone
 import dev.holocard.model.OutputDirectory
 import dev.holocard.model.RenderMode
 import dev.holocard.model.RenderState
@@ -91,6 +94,9 @@ fun App(
 
         var outputDirectory by remember { mutableStateOf<OutputDirectory?>(PlatformBridge.savedOutputDirectory()) }
         var renderMode by remember { mutableStateOf(RenderMode.AUTO) }
+        var holoPattern by remember { mutableStateOf(HoloPattern.AUTO) }
+        var metalTone by remember { mutableStateOf(MetalTone.AUTO) }
+        var highlightEffect by remember { mutableStateOf(HighlightEffect.AUTO) }
         var widthSlider by remember { mutableFloatStateOf(460f) }
         var exportPreviewSheet by remember { mutableStateOf(true) }
         var renderState by remember { mutableStateOf<RenderState>(RenderState.Idle) }
@@ -890,6 +896,89 @@ fun App(
                     }
                 }
 
+                // 3b. Custom holographic effect presets section
+                item {
+                    SmallTitle(
+                        text = "全息效果自定义",
+                        modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                    )
+                }
+
+                item {
+                    val hasCustomEffect = holoPattern != HoloPattern.AUTO ||
+                        metalTone != MetalTone.AUTO ||
+                        highlightEffect != HighlightEffect.AUTO
+                    Card(
+                        modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                        insideMargin = PaddingValues(16.dp),
+                        cornerRadius = 18.dp,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "不选则根据原图自动匹配",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                )
+                                if (hasCustomEffect) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                            .clickable(enabled = !isRendering) {
+                                                holoPattern = HoloPattern.AUTO
+                                                metalTone = MetalTone.AUTO
+                                                highlightEffect = HighlightEffect.AUTO
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = "恢复全部自动",
+                                            fontSize = 11.sp,
+                                            color = MiuixTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+
+                            EffectOptionGrid(
+                                title = "全息底纹风格",
+                                options = HoloPattern.entries,
+                                selected = holoPattern,
+                                enabled = !isRendering,
+                                labelOf = { it.label },
+                                descOf = { it.desc },
+                                onSelect = { holoPattern = it },
+                            )
+
+                            EffectOptionGrid(
+                                title = "金属卡边与烫金色调",
+                                options = MetalTone.entries,
+                                selected = metalTone,
+                                enabled = !isRendering,
+                                labelOf = { it.label },
+                                descOf = { it.desc },
+                                onSelect = { metalTone = it },
+                            )
+
+                            EffectOptionGrid(
+                                title = "专属亮点特效",
+                                options = HighlightEffect.entries,
+                                selected = highlightEffect,
+                                enabled = !isRendering,
+                                labelOf = { it.label },
+                                descOf = { it.desc },
+                                onSelect = { highlightEffect = it },
+                            )
+                        }
+                    }
+                }
+
                 // 4. Primary CTA button (P1 contrast fix)
                 item {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -952,6 +1041,9 @@ fun App(
                                         outputPath = outPath,
                                         targetWidth = targetWidthPx,
                                         mode = renderMode,
+                                        holoPattern = holoPattern,
+                                        metalTone = metalTone,
+                                        highlightEffect = highlightEffect,
                                         previewPath = prevPath,
                                         onProgress = { done, total ->
                                             renderState = RenderState.Rendering(
@@ -1094,4 +1186,78 @@ private fun formatFileSize(bytes: Long): String {
 private fun formatSeconds(sec: Double): String {
     val rounded = (sec * 10.0).roundToInt() / 10.0
     return rounded.toString()
+}
+
+@Composable
+private fun <T> EffectOptionGrid(
+    title: String,
+    options: List<T>,
+    selected: T,
+    enabled: Boolean,
+    labelOf: (T) -> String,
+    descOf: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                .padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            options.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    rowItems.forEach { option ->
+                        val isSelected = option == selected
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (isSelected) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .clickable(enabled = enabled) { onSelect(option) }
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = labelOf(option),
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) {
+                                    MiuixTheme.colorScheme.onPrimary
+                                } else {
+                                    MiuixTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        Text(
+            text = descOf(selected),
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+        )
+    }
 }

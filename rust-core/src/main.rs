@@ -6,7 +6,10 @@ use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
 
-use holo_core::{is_supported_image, render_holo_gif, RenderMode, RenderOptions};
+use holo_core::{
+    is_supported_image, render_holo_gif, HighlightEffect, HoloPattern, MetalTone, RenderMode,
+    RenderOptions,
+};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliMode {
@@ -21,6 +24,64 @@ impl From<CliMode> for RenderMode {
             CliMode::Auto => RenderMode::Auto,
             CliMode::Transparent => RenderMode::Transparent,
             CliMode::Opaque => RenderMode::Opaque,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliPattern {
+    Auto,
+    Radial,
+    Silk,
+    Cosmos,
+}
+
+impl From<CliPattern> for HoloPattern {
+    fn from(value: CliPattern) -> Self {
+        match value {
+            CliPattern::Auto => HoloPattern::Auto,
+            CliPattern::Radial => HoloPattern::RadialSunburst,
+            CliPattern::Silk => HoloPattern::SilkWave,
+            CliPattern::Cosmos => HoloPattern::Cosmos,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliMetal {
+    Auto,
+    Gold,
+    Silver,
+    #[value(name = "violet-gold")]
+    VioletGold,
+}
+
+impl From<CliMetal> for MetalTone {
+    fn from(value: CliMetal) -> Self {
+        match value {
+            CliMetal::Auto => MetalTone::Auto,
+            CliMetal::Gold => MetalTone::GildedGold,
+            CliMetal::Silver => MetalTone::IceSilver,
+            CliMetal::VioletGold => MetalTone::PrismaticVioletGold,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliHighlight {
+    Auto,
+    Pulse,
+    Stream,
+    Prism,
+}
+
+impl From<CliHighlight> for HighlightEffect {
+    fn from(value: CliHighlight) -> Self {
+        match value {
+            CliHighlight::Auto => HighlightEffect::Auto,
+            CliHighlight::Pulse => HighlightEffect::PulseStarburst,
+            CliHighlight::Stream => HighlightEffect::LightStream,
+            CliHighlight::Prism => HighlightEffect::PrismFlare,
         }
     }
 }
@@ -47,6 +108,18 @@ struct Args {
     /// 分区着色模式
     #[arg(long, value_enum, default_value_t = CliMode::Auto)]
     mode: CliMode,
+
+    /// 全息底纹风格（默认按原图自动匹配）
+    #[arg(long, value_enum, default_value_t = CliPattern::Auto)]
+    pattern: CliPattern,
+
+    /// 金属卡边与烫金色调（默认按原图自动匹配）
+    #[arg(long, value_enum, default_value_t = CliMetal::Auto)]
+    metal: CliMetal,
+
+    /// 专属亮点特效（默认按原图光源与高光自动匹配）
+    #[arg(long, value_enum, default_value_t = CliHighlight::Auto)]
+    highlight: CliHighlight,
 
     /// 同时输出 4x2 拼图预览 PNG
     #[arg(long)]
@@ -183,6 +256,9 @@ fn main() -> ExitCode {
             output_path: gif_path.clone(),
             target_width: args.width,
             mode: args.mode.into(),
+            holo_pattern: args.pattern.into(),
+            metal_tone: args.metal.into(),
+            highlight_effect: args.highlight.into(),
             preview_path: preview_path.clone(),
         };
 
@@ -193,13 +269,15 @@ fn main() -> ExitCode {
         }) {
             Ok(summary) => {
                 println!(
-                    "  完成: {} ({}x{}, {} 帧, 模式={}, 光栅={}, {:.1} KB, 耗时 {:.2}s)",
+                    "  完成: {} ({}x{}, {} 帧, 模式={}, 底纹={}, 金属={}, 亮点={}, {:.1} KB, 耗时 {:.2}s)",
                     summary.output_path.display(),
                     summary.width,
                     summary.height,
                     summary.frames,
                     summary.detected_mode.as_str(),
                     summary.grating_style,
+                    summary.metal_tone,
+                    summary.highlight_effect,
                     summary.file_size_bytes as f64 / 1024.0,
                     summary.elapsed_secs
                 );

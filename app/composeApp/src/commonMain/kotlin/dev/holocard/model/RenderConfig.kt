@@ -13,6 +13,39 @@ enum class RenderMode(
     OPAQUE(2, "全画幅插画", "按亮度与饱和度自动分离天幕与主体"),
 }
 
+enum class HoloPattern(
+    val code: Int,
+    val label: String,
+    val desc: String,
+) {
+    AUTO(0, "自动匹配", "暖色自动用放射太阳纹，冷色用水波丝绸纹，暗夜/紫调切宇宙星斑"),
+    RADIAL(1, "放射太阳纹", "64/128 线中心放射光束配合轮廓等高波纹，燃感十足"),
+    SILK(2, "水波丝绸纹", "双频交织丝绸波纹，随倾斜角度呈现顺滑缎面折射"),
+    COSMOS(3, "宇宙星斑 Cosmos", "高密度星云光斑与环形星芒，再现经典 Cosmos 闪卡质感"),
+}
+
+enum class MetalTone(
+    val code: Int,
+    val label: String,
+    val desc: String,
+) {
+    AUTO(0, "自动匹配", "随原图主色调自动分配鎏金、冰银或幻彩紫金卡边与烫金"),
+    GOLD(1, "鎏金色", "经典 24K 拉丝金卡边与暖金高光，奢华复古"),
+    SILVER(2, "冰银色", "冷冽铂金银卡边与清透高光，契合冰水/科技题材"),
+    VIOLET_GOLD(3, "幻彩紫金", "紫罗兰与香槟金随角度双色流转，层次丰富"),
+}
+
+enum class HighlightEffect(
+    val code: Int,
+    val label: String,
+    val desc: String,
+) {
+    AUTO(0, "自动匹配", "在画面高光/光源锚点自动匹配脉冲星芒或流光溢彩"),
+    PULSE(1, "脉冲星芒", "在主体最亮光源处触发呼吸脉冲光环与强化十字星芒"),
+    STREAM(2, "流光溢彩", "双条波浪彩虹流光配合主体轮廓光迹掠过卡片"),
+    PRISM(3, "极光双效", "兼顾轻量脉冲星芒与彩色流光，光效均衡饱满"),
+}
+
 data class SelectedImage(
     val path: String,
     val displayName: String,

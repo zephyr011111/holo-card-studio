@@ -48,6 +48,93 @@ impl RenderMode {
     }
 }
 
+/// Holographic micro-grating background pattern style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoloPattern {
+    Auto = 0,
+    RadialSunburst = 1,
+    SilkWave = 2,
+    Cosmos = 3,
+}
+
+impl HoloPattern {
+    pub fn from_i32(code: i32) -> Self {
+        match code {
+            1 => Self::RadialSunburst,
+            2 => Self::SilkWave,
+            3 => Self::Cosmos,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::RadialSunburst => "radial_sunburst",
+            Self::SilkWave => "silk_wave",
+            Self::Cosmos => "cosmos",
+        }
+    }
+}
+
+/// Metallic card edge and foil hot-stamping tone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetalTone {
+    Auto = 0,
+    GildedGold = 1,
+    IceSilver = 2,
+    PrismaticVioletGold = 3,
+}
+
+impl MetalTone {
+    pub fn from_i32(code: i32) -> Self {
+        match code {
+            1 => Self::GildedGold,
+            2 => Self::IceSilver,
+            3 => Self::PrismaticVioletGold,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::GildedGold => "gilded_gold",
+            Self::IceSilver => "ice_silver",
+            Self::PrismaticVioletGold => "prismatic_violet_gold",
+        }
+    }
+}
+
+/// Signature highlight / flare effect anchored to bright artwork regions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HighlightEffect {
+    Auto = 0,
+    PulseStarburst = 1,
+    LightStream = 2,
+    PrismFlare = 3,
+}
+
+impl HighlightEffect {
+    pub fn from_i32(code: i32) -> Self {
+        match code {
+            1 => Self::PulseStarburst,
+            2 => Self::LightStream,
+            3 => Self::PrismFlare,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::PulseStarburst => "pulse_starburst",
+            Self::LightStream => "light_stream",
+            Self::PrismFlare => "prism_flare",
+        }
+    }
+}
+
 /// Configuration for rendering a single holographic GIF.
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
@@ -55,6 +142,9 @@ pub struct RenderOptions {
     pub output_path: PathBuf,
     pub target_width: u32,
     pub mode: RenderMode,
+    pub holo_pattern: HoloPattern,
+    pub metal_tone: MetalTone,
+    pub highlight_effect: HighlightEffect,
     pub preview_path: Option<PathBuf>,
 }
 
@@ -69,22 +159,9 @@ pub struct RenderSummary {
     pub file_size_bytes: u64,
     pub detected_mode: RenderMode,
     pub grating_style: &'static str,
+    pub metal_tone: &'static str,
+    pub highlight_effect: &'static str,
     pub elapsed_secs: f64,
-}
-
-#[derive(Clone, Copy)]
-enum GratingStyle {
-    RadialCosmos,
-    SilkWaveCosmos,
-}
-
-impl GratingStyle {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::RadialCosmos => "radial_cosmos",
-            Self::SilkWaveCosmos => "silk_wave_cosmos",
-        }
-    }
 }
 
 /// Lightweight deterministic SplitMix64 / Xorshift64 PRNG.
@@ -468,11 +545,104 @@ fn warp_and_composite_premul(
     }
 }
 
+#[derive(Clone, Copy)]
+struct MetalProfile {
+    inner_border_tint: [f32; 3],
+    bezel_base: [f32; 3],
+    edge_metal: [f32; 3],
+    edge_metal_alt: [f32; 3],
+    foil_primary: [f32; 3],
+    foil_secondary: [f32; 3],
+    bevel_spec_tint: [f32; 3],
+    bevel_holo_mix: f32,
+    star_halo_tint: [f32; 3],
+    iridescent_foil: bool,
+}
+
+fn build_metal_profile(tone: MetalTone, secondary_gold: [f32; 3]) -> MetalProfile {
+    match tone {
+        MetalTone::GildedGold => MetalProfile {
+            inner_border_tint: [0.98, 0.84, 0.42],
+            bezel_base: [0.46, 0.36, 0.21],
+            edge_metal: [0.88, 0.71, 0.34],
+            edge_metal_alt: [0.96, 0.80, 0.44],
+            foil_primary: [0.98, 0.84, 0.44],
+            foil_secondary: [0.98, 0.84, 0.44],
+            bevel_spec_tint: [0.76, 0.64, 0.38],
+            bevel_holo_mix: 0.26,
+            star_halo_tint: [1.0, 0.88, 0.52],
+            iridescent_foil: false,
+        },
+        MetalTone::IceSilver => MetalProfile {
+            inner_border_tint: [0.82, 0.91, 1.0],
+            bezel_base: [0.34, 0.40, 0.48],
+            edge_metal: [0.74, 0.84, 0.95],
+            edge_metal_alt: [0.88, 0.94, 1.0],
+            foil_primary: [0.86, 0.93, 1.0],
+            foil_secondary: [0.86, 0.93, 1.0],
+            bevel_spec_tint: [0.78, 0.87, 0.98],
+            bevel_holo_mix: 0.22,
+            star_halo_tint: [0.78, 0.92, 1.0],
+            iridescent_foil: false,
+        },
+        MetalTone::PrismaticVioletGold => MetalProfile {
+            inner_border_tint: [0.86, 0.66, 0.98],
+            bezel_base: [0.36, 0.26, 0.42],
+            edge_metal: [0.72, 0.48, 0.94],
+            edge_metal_alt: [0.96, 0.80, 0.44],
+            foil_primary: [0.80, 0.52, 0.98],
+            foil_secondary: [0.98, 0.82, 0.46],
+            bevel_spec_tint: [0.82, 0.66, 0.92],
+            bevel_holo_mix: 0.45,
+            star_halo_tint: [0.88, 0.68, 1.0],
+            iridescent_foil: true,
+        },
+        MetalTone::Auto => {
+            let adaptive_edge = [
+                0.74 * 0.6 + secondary_gold[0] * 0.4,
+                0.58 * 0.6 + secondary_gold[1] * 0.4,
+                0.36 * 0.6 + secondary_gold[2] * 0.4,
+            ];
+            let adaptive_foil = [
+                secondary_gold[0] * 0.65 + 0.35,
+                secondary_gold[1] * 0.65 + 0.329,
+                secondary_gold[2] * 0.65 + 0.273,
+            ];
+            MetalProfile {
+                inner_border_tint: [
+                    secondary_gold[0] * 0.75 + 0.25,
+                    secondary_gold[1] * 0.75 + 0.22,
+                    secondary_gold[2] * 0.75 + 0.16,
+                ],
+                bezel_base: [
+                    0.38 * 0.6 + secondary_gold[0] * 0.4,
+                    0.31 * 0.6 + secondary_gold[1] * 0.4,
+                    0.23 * 0.6 + secondary_gold[2] * 0.4,
+                ],
+                edge_metal: adaptive_edge,
+                edge_metal_alt: adaptive_edge,
+                foil_primary: adaptive_foil,
+                foil_secondary: adaptive_foil,
+                bevel_spec_tint: [0.62, 0.5766, 0.4712],
+                bevel_holo_mix: 0.38,
+                star_halo_tint: [
+                    secondary_gold[0] * 0.7 + 0.3,
+                    secondary_gold[1] * 0.7 + 0.25,
+                    secondary_gold[2] * 0.7 + 0.2,
+                ],
+                iridescent_foil: false,
+            }
+        }
+    }
+}
+
 struct PaletteInfo {
     dom_hue: f32,
     primary_accent: [f32; 3],
     secondary_gold: [f32; 3],
-    grating_style: GratingStyle,
+    holo_pattern: HoloPattern,
+    metal_tone: MetalTone,
+    metal_profile: MetalProfile,
     studio_center: [f32; 3],
     studio_edge: [f32; 3],
     sub_center: [f32; 3],
@@ -500,6 +670,7 @@ struct GratingGeo {
     cosmos_phase: Vec<f32>,
     emboss_gx: Vec<f32>,
     emboss_gy: Vec<f32>,
+    emboss_mag: Vec<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -509,6 +680,8 @@ struct StarAnchor {
     d_diag: f32,
     scale: f32,
     phase: f32,
+    strength: f32,
+    is_primary: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -565,16 +738,28 @@ fn prepare_artwork(
     (rgb_out, alpha_out)
 }
 
-fn extract_palette(rgb: &[[f32; 3]], alpha: &[f32]) -> PaletteInfo {
+fn extract_palette(
+    rgb: &[[f32; 3]],
+    alpha: &[f32],
+    req_pattern: HoloPattern,
+    req_metal: MetalTone,
+) -> PaletteInfo {
     let mut sat_map = vec![0.0_f32; rgb.len()];
     let mut sin_sum = 0.0_f64;
     let mut cos_sum = 0.0_f64;
     let mut sat_sum = 0.0_f64;
     let mut valid_count = 0usize;
+    let mut luma_sum = 0.0_f64;
+    let mut luma_count = 0usize;
 
     for (i, (&c, &a)) in rgb.iter().zip(alpha.iter()).enumerate() {
         let (h_deg, s, v) = rgb_to_hsv(c[0], c[1], c[2]);
         sat_map[i] = s;
+        if a > 0.35 {
+            let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            luma_sum += l as f64;
+            luma_count += 1;
+        }
         if a > 0.55 && s > 0.25 && v > 0.25 {
             let wt = (s * v) as f64;
             let rad = (h_deg as f64).to_radians();
@@ -591,15 +776,42 @@ fn extract_palette(rgb: &[[f32; 3]], alpha: &[f32]) -> PaletteInfo {
     } else {
         (0.08, 0.7)
     };
+    let mean_luma = if luma_count > 0 {
+        (luma_sum / luma_count as f64) as f32
+    } else {
+        0.5
+    };
 
     let primary_accent = hsv_to_rgb(dom_hue, 0.90, 0.98);
     let secondary_gold = hsv_to_rgb((dom_hue + 0.045).rem_euclid(1.0), 0.72, 1.0);
     let is_warm = (dom_hue < 0.16 || dom_hue > 0.86) && mean_sat > 0.35;
-    let grating_style = if is_warm {
-        GratingStyle::RadialCosmos
-    } else {
-        GratingStyle::SilkWaveCosmos
+    let holo_pattern = match req_pattern {
+        HoloPattern::Auto => {
+            if is_warm {
+                HoloPattern::RadialSunburst
+            } else if mean_luma < 0.34 || (0.68..=0.86).contains(&dom_hue) {
+                HoloPattern::Cosmos
+            } else {
+                HoloPattern::SilkWave
+            }
+        }
+        explicit => explicit,
     };
+    let metal_tone = match req_metal {
+        MetalTone::Auto => {
+            if is_warm {
+                MetalTone::GildedGold
+            } else if (0.48..=0.66).contains(&dom_hue) || mean_sat < 0.22 {
+                MetalTone::IceSilver
+            } else if dom_hue > 0.66 && dom_hue <= 0.86 {
+                MetalTone::PrismaticVioletGold
+            } else {
+                MetalTone::Auto
+            }
+        }
+        explicit => explicit,
+    };
+    let metal_profile = build_metal_profile(metal_tone, secondary_gold);
 
     let studio_center = [
         0.04 + primary_accent[0] * 0.095,
@@ -626,7 +838,9 @@ fn extract_palette(rgb: &[[f32; 3]], alpha: &[f32]) -> PaletteInfo {
         dom_hue,
         primary_accent,
         secondary_gold,
-        grating_style,
+        holo_pattern,
+        metal_tone,
+        metal_profile,
         studio_center,
         studio_edge,
         sub_center,
@@ -693,16 +907,8 @@ fn build_card_substrate_and_masks(
     let mut bevel_mask = vec![0.0_f32; n];
     let mut bevel_rim = vec![0.0_f32; n];
 
-    let gold_tint = [
-        palette.secondary_gold[0] * 0.75 + 0.25,
-        palette.secondary_gold[1] * 0.75 + 0.22,
-        palette.secondary_gold[2] * 0.75 + 0.16,
-    ];
-    let bezel_base = [
-        0.38 * 0.6 + palette.secondary_gold[0] * 0.4,
-        0.31 * 0.6 + palette.secondary_gold[1] * 0.4,
-        0.23 * 0.6 + palette.secondary_gold[2] * 0.4,
-    ];
+    let gold_tint = palette.metal_profile.inner_border_tint;
+    let bezel_base = palette.metal_profile.bezel_base;
 
     for y in 0..h {
         let v = (y as f32 + 0.5) / h as f32;
@@ -837,7 +1043,7 @@ fn build_micro_grating_and_emboss(
     card_alpha: &[f32],
     w: usize,
     h: usize,
-    grating_style: GratingStyle,
+    holo_pattern: HoloPattern,
     mode: RenderMode,
 ) -> GratingGeo {
     let n = w * h;
@@ -899,30 +1105,41 @@ fn build_micro_grating_and_emboss(
         let r_dist = (dx * dx + dy * dy).sqrt();
         let contour_wave = (0.5 + 0.5 * (dist_px[i] * 0.55).sin()) * (-dist_px[i] / 135.0).exp();
 
-        theme_pattern[i] = match grating_style {
-            GratingStyle::RadialCosmos => {
+        theme_pattern[i] = match holo_pattern {
+            HoloPattern::RadialSunburst | HoloPattern::Auto => {
                 let sunrays = 0.5 + 0.5 * (theta * 64.0).cos();
                 let sunrays_fine = 0.5 + 0.5 * (theta * 128.0 + r_dist * 18.0).cos();
                 let radial_mask = smoothstep(0.05, 0.28, r_dist) * (1.0 - 0.35 * smoothstep(0.45, 0.85, r_dist));
                 (0.55 * sunrays * radial_mask + 0.25 * sunrays_fine * radial_mask + 0.35 * contour_wave).clamp(0.0, 1.0)
             }
-            GratingStyle::SilkWaveCosmos => {
-                let silk_wave = 0.5 + 0.5 * (u[i] * 42.0 + (v[i] * 14.0).sin() * 2.5).sin();
-                (0.65 * silk_wave + 0.35 * contour_wave).clamp(0.0, 1.0)
+            HoloPattern::SilkWave => {
+                let silk_primary = 0.5 + 0.5 * (u[i] * 42.0 + (v[i] * 14.0).sin() * 2.5).sin();
+                let silk_ripple = 0.5 + 0.5 * (v[i] * 28.0 + (u[i] * 18.0).cos() * 2.0).cos();
+                (0.50 * silk_primary + 0.25 * silk_ripple + 0.32 * contour_wave).clamp(0.0, 1.0)
+            }
+            HoloPattern::Cosmos => {
+                let nebula_swirl = 0.5 + 0.5 * (r_dist * 14.0 + (theta * 3.0).sin() * 1.4).sin();
+                (0.32 * nebula_swirl + 0.42 * contour_wave).clamp(0.0, 1.0)
             }
         };
     }
+
+    let (orb_count, cross_count, ring_boost) = match holo_pattern {
+        HoloPattern::Cosmos => (112usize, 72usize, 0.72_f32),
+        HoloPattern::SilkWave => (56usize, 36usize, 0.42_f32),
+        HoloPattern::RadialSunburst | HoloPattern::Auto => (62usize, 42usize, 0.45_f32),
+    };
 
     let mut rng = Rng::new(1337);
     let mut cosmos_intensity = vec![0.0_f32; n];
     let mut cosmos_phase = vec![0.0_f32; n];
 
-    for _ in 0..62 {
+    for _ in 0..orb_count {
         let ox = rng.range_f32(0.05, 0.95) * w as f32;
         let oy = rng.range_f32(0.05, 0.95) * h as f32;
-        let rad = rng.range_f32(5.5, 21.0);
+        let rad = rng.range_f32(5.5, 22.0);
         let ph = rng.range_f32(0.0, 2.0 * PI);
-        let strength = rng.range_f32(0.45, 1.0);
+        let strength = rng.range_f32(0.48, 1.0);
 
         let x0 = ((ox - rad * 1.4).floor() as isize).max(0) as usize;
         let x1 = ((ox + rad * 1.4).floor() as isize + 1).min(w as isize) as usize;
@@ -935,7 +1152,7 @@ fn build_micro_grating_and_emboss(
                 let lx = x as f32 - ox;
                 let d = (lx * lx + ly * ly).sqrt() / rad;
                 let orb = (1.0 - d).clamp(0.0, 1.0);
-                let ring = (-((d - 0.72) / 0.16).powi(2)).exp() * 0.45;
+                let ring = (-((d - 0.72) / 0.16).powi(2)).exp() * ring_boost;
                 let val = (orb.powf(1.6) * 0.75 + ring) * strength;
                 let idx = y * w + x;
                 if val > cosmos_intensity[idx] {
@@ -948,7 +1165,7 @@ fn build_micro_grating_and_emboss(
 
     let margin_x = (w / 6).max(6).min(18) as f32;
     let margin_y = (h / 6).max(6).min(18) as f32;
-    for _ in 0..42 {
+    for _ in 0..cross_count {
         let sx = rng.range_f32(margin_x, w as f32 - margin_x) as isize;
         let sy = rng.range_f32(margin_y, h as f32 - margin_y) as isize;
         let arm = 3 + ((rng.next_u64() % 3) as isize); // 3..=5
@@ -980,6 +1197,11 @@ fn build_micro_grating_and_emboss(
 
     let luma_smooth = gaussian_blur_f32(luma, w, h, 0.75);
     let (emboss_gx, emboss_gy) = sobel_gradients(&luma_smooth, w, h);
+    let emboss_mag: Vec<f32> = emboss_gx
+        .iter()
+        .zip(emboss_gy.iter())
+        .map(|(&gx, &gy)| (gx * gx + gy * gy).sqrt().clamp(0.0, 1.0))
+        .collect();
 
     GratingGeo {
         u,
@@ -991,6 +1213,7 @@ fn build_micro_grating_and_emboss(
         cosmos_phase,
         emboss_gx,
         emboss_gy,
+        emboss_mag,
     }
 }
 
@@ -1041,10 +1264,39 @@ fn detect_starburst_anchors(
                 d_diag: 0.78 * (u - 0.5) + 0.62 * (v - 0.5),
                 scale: rng.range_f32(0.85, 1.22),
                 phase: rng.range_f32(0.0, 2.0 * PI),
+                strength: score_blur[idx],
+                is_primary: anchors.len() < 3,
             });
         }
     }
     anchors
+}
+
+fn resolve_highlight_effect(
+    req: HighlightEffect,
+    anchors: &[StarAnchor],
+    luma: &[f32],
+    subject_mask: &[f32],
+) -> HighlightEffect {
+    if req != HighlightEffect::Auto {
+        return req;
+    }
+    let peak_anchor = anchors.first().map(|a| a.strength).unwrap_or(0.0);
+    if peak_anchor >= 0.72 {
+        return HighlightEffect::PulseStarburst;
+    }
+    let total = luma.len().max(1);
+    let bright_subj = luma
+        .iter()
+        .zip(subject_mask.iter())
+        .filter(|(&l, &s)| l > 0.62 && s > 0.45)
+        .count();
+    let bright_frac = bright_subj as f32 / total as f32;
+    if bright_frac >= 0.14 {
+        HighlightEffect::LightStream
+    } else {
+        HighlightEffect::PrismFlare
+    }
 }
 
 fn build_brushed_metal_edge_texture(
@@ -1053,19 +1305,17 @@ fn build_brushed_metal_edge_texture(
     palette: &PaletteInfo,
     w: usize,
     h: usize,
-) -> Vec<[f32; 3]> {
+) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let mut rng = Rng::new(2026);
     let noise_x: Vec<f32> = (0..h).map(|_| rng.next_gaussian(0.0, 1.0)).collect();
     let noise_y: Vec<f32> = (0..w).map(|_| rng.next_gaussian(0.0, 1.0)).collect();
 
-    let gold_metal = [
-        0.74 * 0.6 + palette.secondary_gold[0] * 0.4,
-        0.58 * 0.6 + palette.secondary_gold[1] * 0.4,
-        0.36 * 0.6 + palette.secondary_gold[2] * 0.4,
-    ];
+    let metal_a = palette.metal_profile.edge_metal;
+    let metal_b = palette.metal_profile.edge_metal_alt;
     let dark_core = [0.16_f32, 0.14, 0.18];
 
-    let mut tex = vec![[0.0_f32; 3]; w * h];
+    let mut tex_a = vec![[0.0_f32; 3]; w * h];
+    let mut tex_b = vec![[0.0_f32; 3]; w * h];
     for y in 0..h {
         for x in 0..w {
             let idx = y * w + x;
@@ -1076,14 +1326,19 @@ fn build_brushed_metal_edge_texture(
                 + fine)
                 .clamp(0.25, 0.95);
             let rim = smoothstep(-22.0, -3.0, sdf[idx]) * card_alpha[idx];
-            tex[idx] = [
-                (dark_core[0] * (1.0 - rim) + gold_metal[0] * brushed * rim).clamp(0.0, 1.0),
-                (dark_core[1] * (1.0 - rim) + gold_metal[1] * brushed * rim).clamp(0.0, 1.0),
-                (dark_core[2] * (1.0 - rim) + gold_metal[2] * brushed * rim).clamp(0.0, 1.0),
+            tex_a[idx] = [
+                (dark_core[0] * (1.0 - rim) + metal_a[0] * brushed * rim).clamp(0.0, 1.0),
+                (dark_core[1] * (1.0 - rim) + metal_a[1] * brushed * rim).clamp(0.0, 1.0),
+                (dark_core[2] * (1.0 - rim) + metal_a[2] * brushed * rim).clamp(0.0, 1.0),
+            ];
+            tex_b[idx] = [
+                (dark_core[0] * (1.0 - rim) + metal_b[0] * brushed * rim).clamp(0.0, 1.0),
+                (dark_core[1] * (1.0 - rim) + metal_b[1] * brushed * rim).clamp(0.0, 1.0),
+                (dark_core[2] * (1.0 - rim) + metal_b[2] * brushed * rim).clamp(0.0, 1.0),
             ];
         }
     }
-    tex
+    (tex_a, tex_b)
 }
 
 fn build_studio_background(out_w: usize, out_h: usize, palette: &PaletteInfo) -> Vec<[f32; 3]> {
@@ -1210,6 +1465,7 @@ fn draw_particles(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_starbursts(
     canvas: &mut [[f32; 3]],
     out_w: usize,
@@ -1218,26 +1474,39 @@ fn draw_starbursts(
     h_front: &Mat3,
     frame_idx: usize,
     palette: &PaletteInfo,
+    highlight_effect: HighlightEffect,
 ) {
     let t = 2.0 * PI * frame_idx as f32 / N_FRAMES as f32;
     let sweep_pos = 1.35 * (t - 0.35).sin();
-    let halo_col = [
-        palette.secondary_gold[0] * 0.7 + 0.3,
-        palette.secondary_gold[1] * 0.7 + 0.25,
-        palette.secondary_gold[2] * 0.7 + 0.2,
-    ];
+    let halo_col = palette.metal_profile.star_halo_tint;
+
+    let (base_gain, pulse_ring_strength, streak_gain) = match highlight_effect {
+        HighlightEffect::PulseStarburst => (1.18_f32, 0.65_f32, 0.0_f32),
+        HighlightEffect::LightStream => (0.55_f32, 0.0_f32, 0.85_f32),
+        HighlightEffect::PrismFlare | HighlightEffect::Auto => (0.95_f32, 0.42_f32, 0.35_f32),
+    };
 
     for a in anchors {
         let (sx, sy) = project_point(h_front, a.x as f64, a.y as f64);
         let sweep_trig = (-((a.d_diag - sweep_pos) / 0.15).powi(2)).exp();
         let twinkle = 0.5 + 0.5 * (t * 2.0 + a.phase).sin();
-        let intensity = 0.18 * twinkle + 1.10 * sweep_trig;
-        if intensity < 0.14 {
+        let primary_boost = if highlight_effect == HighlightEffect::PulseStarburst && a.is_primary {
+            1.35
+        } else {
+            1.0
+        };
+        let intensity = (0.18 * twinkle + 1.10 * sweep_trig) * base_gain * primary_boost;
+        if intensity < 0.12 {
             continue;
         }
 
         let arm = 30.0 * a.scale * (0.45 + 0.72 * intensity.min(1.2));
-        let m = arm as isize + 6;
+        let pulse_phase = ((t / (2.0 * PI)) + a.phase / (2.0 * PI)).rem_euclid(1.0);
+        let pulse_r = (0.24 + 0.58 * pulse_phase) * arm;
+        let pulse_env = pulse_ring_strength * (PI * pulse_phase).sin().powf(1.2)
+            * if a.is_primary { 1.2 } else { 0.75 };
+
+        let m = (arm as isize + 8).max((arm * streak_gain) as isize + 6);
         let x0 = ((sx as isize) - m).max(0) as usize;
         let x1 = ((sx as isize) + m + 1).min(out_w as isize) as usize;
         let y0 = ((sy as isize) - m).max(0) as usize;
@@ -1250,6 +1519,7 @@ fn draw_starbursts(
         let halo_r2 = (arm * 0.28).powi(2);
         let arm_long = (arm * 0.52).powi(2);
         let arm_short = (arm * 0.18).powi(2);
+        let streak_len2 = (arm * 0.95).powi(2);
 
         for y in y0..y1 {
             let dy = y as f32 - sy;
@@ -1264,12 +1534,29 @@ fn draw_starbursts(
                 let mini_a = (-(u45 * u45) / (0.75 * 0.75)).exp() * (-(v45 * v45) / arm_short).exp() * 0.35;
                 let mini_b = (-(v45 * v45) / (0.75 * 0.75)).exp() * (-(u45 * u45) / arm_short).exp() * 0.35;
 
+                let pulse_ring = if pulse_env > 1e-3 {
+                    let dist_r = r2.sqrt() - pulse_r;
+                    (-(dist_r * dist_r) / (2.4 * 2.4)).exp() * pulse_env
+                } else {
+                    0.0
+                };
+
+                let streak = if streak_gain > 1e-3 && a.is_primary {
+                    let s_along = 0.78 * dx + 0.62 * dy;
+                    let s_perp = -0.62 * dx + 0.78 * dy;
+                    (-(s_perp * s_perp) / (1.8 * 1.8)).exp()
+                        * (-(s_along * s_along) / streak_len2).exp()
+                        * streak_gain
+                } else {
+                    0.0
+                };
+
                 let core = (-r2 / core_r2).exp() * 1.1;
                 let halo = (-r2 / halo_r2).exp() * 0.32;
-                let star_mask = (beam_h + beam_v + mini_a + mini_b + core).clamp(0.0, 1.5);
+                let star_mask = (beam_h + beam_v + mini_a + mini_b + core + streak).clamp(0.0, 1.6);
 
                 let sm = star_mask * intensity;
-                let hm = halo * intensity;
+                let hm = (halo + pulse_ring) * intensity;
                 let c = &mut canvas[y * out_w + x];
                 c[0] = (c[0] + sm + halo_col[0] * hm).min(1.0);
                 c[1] = (c[1] + 0.99 * sm + halo_col[1] * hm).min(1.0);
@@ -1291,6 +1578,7 @@ fn shade_card_frame(
     rx: f32,
     bg_holo_factor: f32,
     cosmos_factor: f32,
+    highlight_effect: HighlightEffect,
 ) -> Vec<[f32; 3]> {
     let t = 2.0 * PI * frame_idx as f32 / N_FRAMES as f32;
     let n = masks.base_card.len();
@@ -1317,11 +1605,12 @@ fn shade_card_frame(
     let inv_spot = 1.0 / (2.0 * 0.24 * 0.24);
     let sweep_pos = 1.35 * (t - 0.35).sin();
 
-    let gold_foil_col = [
-        palette.secondary_gold[0] * 0.65 + 0.35,
-        palette.secondary_gold[1] * 0.65 + 0.329,
-        palette.secondary_gold[2] * 0.65 + 0.273,
-    ];
+    let mp = palette.metal_profile;
+    let stream_gain = match highlight_effect {
+        HighlightEffect::LightStream => 1.0_f32,
+        HighlightEffect::PrismFlare => 0.70_f32,
+        _ => 0.0_f32,
+    };
 
     let mut out = vec![[0.0_f32; 3]; n];
     for i in 0..n {
@@ -1380,6 +1669,21 @@ fn shade_card_frame(
         let mut g = base[1] + holo_mix[1] * holo_tot + cosmos_glow[1] * cos_w;
         let mut b = base[2] + holo_mix[2] * holo_tot + cosmos_glow[2] * cos_w;
 
+        // Signature Highlight Stream (dual-ribbon wavy light + Sobel contour shimmer)
+        if stream_gain > 1e-4 {
+            let wave_offset = 0.08 * (v * 9.0 - t * 2.0).sin() + 0.05 * (u * 7.0 + t).cos();
+            let ribbon_d = diag_d + wave_offset;
+            let stream_1 = (-((ribbon_d - sweep_pos) / 0.048).powi(2)).exp();
+            let stream_2 = (-((ribbon_d + 0.14 - sweep_pos * 0.85) / 0.035).powi(2)).exp() * 0.72;
+            let contour_stream = geo.emboss_mag[i] * (0.35 + 0.65 * sweep_broad) * (0.25 + 0.75 * subject);
+            let stream_w = ((stream_1 + stream_2) * (0.38 + 0.52 * subject) + contour_stream * 0.42) * stream_gain;
+            let stream_hue = (hue1 + 0.12 + 0.22 * sweep_broad).rem_euclid(1.0);
+            let stream_col = hsv_to_rgb(stream_hue, 0.55, 1.0);
+            r += (stream_col[0] * 0.72 + 0.28) * stream_w * 0.55;
+            g += (stream_col[1] * 0.72 + 0.28) * stream_w * 0.55;
+            b += (stream_col[2] * 0.72 + 0.28) * stream_w * 0.55;
+        }
+
         // SAR Line-Art Micro-Emboss
         let emboss_dot = geo.emboss_gx[i] * lx + geo.emboss_gy[i] * ly;
         let emboss_hi = emboss_dot.clamp(0.0, 1.0);
@@ -1390,13 +1694,23 @@ fn shade_card_frame(
         g = (g + (0.637 + 0.30 * holo1[1]) * emb_w) * lo_mul;
         b = (b + (0.504 + 0.30 * holo1[2]) * emb_w) * lo_mul;
 
-        // Metallic Gold Foil Zone
+        // Metallic Foil Zone
         if foil_gold > 1e-4 {
             let aniso = 0.55 + 0.45 * ((u * 3.5 + v * 2.2) * PI + tilt_x * 4.5 + tilt_y * 3.0).sin();
             let fg = foil_gold * (0.16 * aniso + 0.48 * sweep_broad + 0.32 * spotlight);
-            r += gold_foil_col[0] * fg;
-            g += gold_foil_col[1] * fg;
-            b += gold_foil_col[2] * fg;
+            let foil_col = if mp.iridescent_foil {
+                let shift = 0.5 + 0.5 * ((u * 2.4 - v * 1.8 + tilt_x * 1.6) * PI).sin();
+                [
+                    mp.foil_primary[0] * (1.0 - shift) + mp.foil_secondary[0] * shift,
+                    mp.foil_primary[1] * (1.0 - shift) + mp.foil_secondary[1] * shift,
+                    mp.foil_primary[2] * (1.0 - shift) + mp.foil_secondary[2] * shift,
+                ]
+            } else {
+                mp.foil_primary
+            };
+            r += foil_col[0] * fg;
+            g += foil_col[1] * fg;
+            b += foil_col[2] * fg;
         }
 
         // Chamfered Outer Metallic Bevel Dynamic 3D Reflection
@@ -1410,9 +1724,11 @@ fn shade_card_frame(
             let ndoth = (nbx * hx + nby * hy + nbz * hz).clamp(0.0, 1.0);
             let bevel_spec = ndoth.powi(14) * 1.15 + ndotl * ndotl * 0.38;
             let bw = bm * bevel_spec * 0.85 + br * (0.28 + 0.45 * ndoth);
-            r += (0.62 + 0.38 * holo1[0]) * bw;
-            g += (0.5766 + 0.38 * holo1[1]) * bw;
-            b += (0.4712 + 0.38 * holo1[2]) * bw;
+            let hm = mp.bevel_holo_mix;
+            let bm_base = 1.0 - hm;
+            r += (mp.bevel_spec_tint[0] * bm_base + holo1[0] * hm) * bw;
+            g += (mp.bevel_spec_tint[1] * bm_base + holo1[1] * hm) * bw;
+            b += (mp.bevel_spec_tint[2] * bm_base + holo1[2] * hm) * bw;
         }
 
         // Full-card Screen-Blended Specular Glass Sweep + Spotlight
@@ -1467,7 +1783,14 @@ where
 
     let geom: Geometry = compute_geometry(img_w, img_h);
     let (src_rgb, alpha_clean) = prepare_artwork(&decoded, geom.tex_w, geom.tex_h);
-    let palette = extract_palette(&src_rgb, &alpha_clean);
+    let palette = extract_palette(&src_rgb, &alpha_clean, config.holo_pattern, config.metal_tone);
+    let (bg_holo_factor, cosmos_factor) = match palette.holo_pattern {
+        HoloPattern::Cosmos => (bg_holo_factor * 0.90, cosmos_factor * 1.45),
+        HoloPattern::RadialSunburst | HoloPattern::SilkWave => {
+            (bg_holo_factor * 1.08, cosmos_factor * 0.95)
+        }
+        HoloPattern::Auto => (bg_holo_factor, cosmos_factor),
+    };
     let (sdf, card_alpha, bx, by) =
         compute_rounded_rect_sdf(geom.tex_w, geom.tex_h, geom.corner_radius);
     let masks = build_card_substrate_and_masks(
@@ -1487,7 +1810,7 @@ where
         &card_alpha,
         geom.tex_w,
         geom.tex_h,
-        palette.grating_style,
+        palette.holo_pattern,
         detected_mode,
     );
     let anchors = detect_starburst_anchors(
@@ -1499,7 +1822,13 @@ where
         geom.tex_h,
         geom.starburst_min_dist,
     );
-    let edge_metal_tex = build_brushed_metal_edge_texture(
+    let resolved_highlight = resolve_highlight_effect(
+        config.highlight_effect,
+        &anchors,
+        &masks.luma,
+        &masks.subject_mask,
+    );
+    let (edge_metal_tex_a, edge_metal_tex_b) = build_brushed_metal_edge_texture(
         &sdf,
         &card_alpha,
         &palette,
@@ -1650,13 +1979,22 @@ where
                 let depth_fade = 1.0 - 0.055 * (layer_i as f32 - 1.0);
                 let factor = core_boost * depth_fade;
 
+                let mix_t = if palette.metal_profile.iridescent_foil {
+                    (layer_i as f32 - 1.0) / (THICKNESS_LAYERS as f32 - 1.0)
+                } else {
+                    0.0
+                };
                 for i in 0..slice_rgb.len() {
                     let s = edge_lit[i] * factor;
-                    let m = edge_metal_tex[i];
+                    let ma = edge_metal_tex_a[i];
+                    let mb = edge_metal_tex_b[i];
+                    let m0 = ma[0] * (1.0 - mix_t) + mb[0] * mix_t;
+                    let m1 = ma[1] * (1.0 - mix_t) + mb[1] * mix_t;
+                    let m2 = ma[2] * (1.0 - mix_t) + mb[2] * mix_t;
                     slice_rgb[i] = [
-                        (m[0] * s).min(1.0),
-                        (m[1] * s).min(1.0),
-                        (m[2] * s).min(1.0),
+                        (m0 * s).min(1.0),
+                        (m1 * s).min(1.0),
+                        (m2 * s).min(1.0),
                     ];
                 }
 
@@ -1685,6 +2023,7 @@ where
                 rx,
                 bg_holo_factor,
                 cosmos_factor,
+                resolved_highlight,
             );
             warp_and_composite_premul(
                 &mut canvas,
@@ -1698,7 +2037,7 @@ where
                 true,
             );
 
-            // 6) Anchored 4-point cross starbursts
+            // 6) Anchored 4-point cross starbursts & pulse/streak highlights
             draw_starbursts(
                 &mut canvas,
                 geom.out_w,
@@ -1707,6 +2046,7 @@ where
                 &h_front,
                 frame_idx,
                 &palette,
+                resolved_highlight,
             );
 
             // 7) Foreground spatial particles
@@ -1770,7 +2110,9 @@ where
         frames: N_FRAMES,
         file_size_bytes,
         detected_mode,
-        grating_style: palette.grating_style.as_str(),
+        grating_style: palette.holo_pattern.as_str(),
+        metal_tone: palette.metal_tone.as_str(),
+        highlight_effect: resolved_highlight.as_str(),
         elapsed_secs: start_time.elapsed().as_secs_f64(),
     })
 }

@@ -6,8 +6,8 @@ pub mod quantize;
 pub mod shader;
 
 pub use shader::{
-    is_supported_image, render_holo_gif, RenderMode, RenderOptions, RenderSummary, GIF_DELAY_CS,
-    N_FRAMES,
+    is_supported_image, render_holo_gif, HighlightEffect, HoloPattern, MetalTone, RenderMode,
+    RenderOptions, RenderSummary, GIF_DELAY_CS, N_FRAMES,
 };
 
 #[cfg(test)]
@@ -100,6 +100,9 @@ mod tests {
             output_path: out_path.clone(),
             target_width: 160,
             mode: RenderMode::Auto,
+            holo_pattern: HoloPattern::Auto,
+            metal_tone: MetalTone::Auto,
+            highlight_effect: HighlightEffect::Auto,
             preview_path: None,
         };
         let summary = render_holo_gif(&opts, |_, _| {}).unwrap();
@@ -108,6 +111,64 @@ mod tests {
         assert_eq!(summary.detected_mode, RenderMode::Transparent);
         let bytes = std::fs::read(&out_path).unwrap();
         assert!(bytes.starts_with(b"GIF89a"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_style_presets_render_cleanly() {
+        let dir = std::env::temp_dir().join("holo_core_preset_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let src_path = dir.join("preset_src.png");
+
+        let mut img = image::RgbaImage::new(64, 64);
+        for y in 0..64 {
+            for x in 0..64 {
+                let a = if x > 10 && x < 54 && y > 10 && y < 54 { 255 } else { 0 };
+                img.put_pixel(x, y, image::Rgba([90, 180, 250, a]));
+            }
+        }
+        img.save(&src_path).unwrap();
+
+        let out_1 = dir.join("preset_1.gif");
+        let summary_1 = render_holo_gif(
+            &RenderOptions {
+                input_path: src_path.clone(),
+                output_path: out_1.clone(),
+                target_width: 140,
+                mode: RenderMode::Auto,
+                holo_pattern: HoloPattern::Cosmos,
+                metal_tone: MetalTone::PrismaticVioletGold,
+                highlight_effect: HighlightEffect::LightStream,
+                preview_path: None,
+            },
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(summary_1.grating_style, "cosmos");
+        assert_eq!(summary_1.metal_tone, "prismatic_violet_gold");
+        assert_eq!(summary_1.highlight_effect, "light_stream");
+        assert!(std::fs::read(&out_1).unwrap().starts_with(b"GIF89a"));
+
+        let out_2 = dir.join("preset_2.gif");
+        let summary_2 = render_holo_gif(
+            &RenderOptions {
+                input_path: src_path,
+                output_path: out_2.clone(),
+                target_width: 140,
+                mode: RenderMode::Opaque,
+                holo_pattern: HoloPattern::SilkWave,
+                metal_tone: MetalTone::IceSilver,
+                highlight_effect: HighlightEffect::PulseStarburst,
+                preview_path: None,
+            },
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(summary_2.grating_style, "silk_wave");
+        assert_eq!(summary_2.metal_tone, "ice_silver");
+        assert_eq!(summary_2.highlight_effect, "pulse_starburst");
+        assert!(std::fs::read(&out_2).unwrap().starts_with(b"GIF89a"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
